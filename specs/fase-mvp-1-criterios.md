@@ -4,8 +4,7 @@
 > estão em `ensaia-back › specs/fase-mvp-1-criterios.md` (aprovado em 17/12/2026, §3 é a parte
 > deste repo). Este arquivo detalha como o serviço de voz cumpre essa parte.
 >
-> **Status: RASCUNHO PARA REVISÃO.** Nada é implementado antes da confirmação do Breno.
-> Perguntas abertas na §9.
+> **Status: APROVADO em 17/12/2026.** As perguntas da §9 foram respondidas com "sim".
 
 ## 0. Problema (conferido em 17/12/2026, `develop` em `a2192de`)
 
@@ -144,6 +143,6 @@ no servidor e custo por sessão (Etapa 7); mais de um worker.
 Depois do back da MVP-1 em HML, antes do front. O front antigo continua funcionando: não manda
 `turnosAnteriores` e não reaproveita token.
 
-## 9. Perguntas para a revisão
+## 9. Perguntas da revisão (respondidas em 17/12/2026: sim para as duas)
 1. Na retomada, refazer a última pergunta com outras palavras (em vez de pular para a próxima) está bom?
 2. Ok fechar a conexão com `RETOMADA_INVALIDA` (em vez de começar do zero) quando os turnos vierem inválidos?
