@@ -17,6 +17,9 @@ from langgraph.graph import END, StateGraph
 
 MODEL = "gpt-5-nano"  # mesma decisão de custo do avaliador (fase-1-criterios.md)
 _PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_system.md"
+_RETOMADA_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_retomada.md"
+
+INSTRUCAO_CUMPRIMENTO = "Esta é a primeira mensagem da sessão. Cumprimente brevemente e faça a primeira pergunta."
 
 _ESTILO_PADRAO = "Tranquilo"
 _DESCRICAO_POR_ESTILO: dict[str, str] = {
@@ -29,6 +32,11 @@ _DESCRICAO_POR_ESTILO: dict[str, str] = {
 
 def load_system_prompt() -> str:
     return _PROMPT_PATH.read_text(encoding="utf-8").strip()
+
+
+def load_retomada_prompt() -> str:
+    """Instrução de retomada depois de uma queda (specs/fase-mvp-1-criterios.md §3.1)."""
+    return _RETOMADA_PROMPT_PATH.read_text(encoding="utf-8").strip()
 
 
 class Turno(TypedDict):
@@ -70,6 +78,7 @@ def build_contexto_vaga(
 class InterviewerState(TypedDict):
     contexto_vaga: str
     turnos: list[Turno]
+    retomada: bool
     resposta: str | None
 
 
@@ -79,14 +88,11 @@ def _generate_node(state: InterviewerState, llm: ChatOpenAI) -> InterviewerState
     messages.append({"role": "system", "content": f"Contexto da vaga:\n{state['contexto_vaga']}"})
 
     if not state["turnos"]:
-        messages.append(
-            {
-                "role": "user",
-                "content": "Esta é a primeira mensagem da sessão. Cumprimente brevemente e faça a primeira pergunta.",
-            },
-        )
+        messages.append({"role": "user", "content": INSTRUCAO_CUMPRIMENTO})
     else:
         messages.extend({"role": t["role"], "content": t["content"]} for t in state["turnos"])
+        if state.get("retomada"):
+            messages.append({"role": "user", "content": load_retomada_prompt()})
 
     result = llm.invoke(messages)
     return {**state, "resposta": result.content}
@@ -100,7 +106,8 @@ def build_graph(llm: ChatOpenAI):
     return graph.compile()
 
 
-def run_interviewer(llm: ChatOpenAI, contexto_vaga: str, turnos: list[Turno]) -> str:
+def run_interviewer(llm: ChatOpenAI, contexto_vaga: str, turnos: list[Turno], retomada: bool = False) -> str:
+    """`retomada=True` só na primeira fala de uma conexão que recebeu `turnosAnteriores`."""
     app = build_graph(llm)
-    result = app.invoke({"contexto_vaga": contexto_vaga, "turnos": turnos, "resposta": None})
+    result = app.invoke({"contexto_vaga": contexto_vaga, "turnos": turnos, "retomada": retomada, "resposta": None})
     return result["resposta"]
