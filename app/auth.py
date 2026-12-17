@@ -4,6 +4,7 @@ simples, comparado em tempo constante, nunca autenticação de usuário."""
 
 import hashlib
 import hmac
+from dataclasses import dataclass
 from uuid import UUID
 
 VEREDITO_SERVICE_TOKEN_HEADER = "x-veredito-service-token"
@@ -15,7 +16,19 @@ def verify_veredito_service_token(provided: str | None, expected: str) -> bool:
     return hmac.compare_digest(provided, expected)
 
 
+@dataclass(frozen=True)
+class VoiceTokenClaims:
+    tentativa_id: UUID
+    exp_epoch_seconds: int
+    assinatura: str
+
+
 def verify_voice_token(token: str | None, secret: str, now_epoch_seconds: int) -> UUID | None:
+    claims = verify_voice_token_claims(token, secret, now_epoch_seconds)
+    return claims.tentativa_id if claims else None
+
+
+def verify_voice_token_claims(token: str | None, secret: str, now_epoch_seconds: int) -> VoiceTokenClaims | None:
     """
     Reimplementação exata de `VoiceToken.verify` (`ensa-ia-back`,
     `security/VoiceToken.kt`) — token efêmero pro handshake do `WebSocket /interview`
@@ -41,6 +54,6 @@ def verify_voice_token(token: str | None, secret: str, now_epoch_seconds: int) -
         return None
 
     try:
-        return UUID(tentativa_id_raw)
+        return VoiceTokenClaims(UUID(tentativa_id_raw), int(exp_raw), signature_raw)
     except ValueError:
         return None

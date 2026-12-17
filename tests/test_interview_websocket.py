@@ -103,7 +103,9 @@ def test_websocket_erro_no_turno_nao_derruba_a_conexao(monkeypatch):
         ws.send_json(audio_msg)
         erro = ws.receive_json()
         assert erro["tipo"] == "erro"
-        assert "Whisper indisponível" in erro["mensagem"]
+        # Fase MVP-1 §2.3: código + mensagem amigável, nunca o texto da exceção.
+        assert erro["codigo"] == "TRANSCRICAO_FALHOU"
+        assert "Whisper indisponível" not in erro["mensagem"]
 
         ws.send_json(audio_msg)
         ok = ws.receive_json()

@@ -1,15 +1,22 @@
+import asyncio
 import base64
+import binascii
+import logging
 import time
 from typing import Any
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from langchain_openai import ChatOpenAI
 
 from app.agents.evaluator import HistoricoTentativa, PerguntaRespondida, build_llms, run_evaluator
 from app.agents.interviewer import MODEL as INTERVIEWER_MODEL, Turno, build_contexto_vaga, run_interviewer
-from app.auth import VEREDITO_SERVICE_TOKEN_HEADER, verify_veredito_service_token, verify_voice_token
+from app.auth import VEREDITO_SERVICE_TOKEN_HEADER, verify_veredito_service_token, verify_voice_token_claims
 from app.config import APP_VERSION, load_settings
 from app.pipeline import stt, tts
+from app.sessions import ConexoesAtivas, TokensUsados
+
+logger = logging.getLogger("ensaia.voz")
 
 app = FastAPI(title="Ensaia IA")
 settings = load_settings()
@@ -17,6 +24,8 @@ llm = ChatOpenAI(model=INTERVIEWER_MODEL, api_key=settings.openai_api_key)
 evaluator_llms = build_llms(settings.openai_api_key)
 openai_client = stt.build_client(settings.openai_api_key)
 polly_client = tts.build_client(settings.aws_access_key_id, settings.aws_secret_access_key, settings.aws_region)
+conexoes_ativas = ConexoesAtivas()
+tokens_usados = TokensUsados()
 
 
 @app.get("/health")
@@ -77,8 +86,80 @@ def veredito(request: Request, payload: dict[str, Any]) -> dict:
     }
 
 
-async def _send_pergunta(websocket: WebSocket, texto_usuario: str | None, resposta: str) -> None:
-    audio = tts.synthesize(polly_client, resposta)
+# --- Entrevista ao vivo (fase-2-criterios.md; retomada e erros: specs/fase-mvp-1-criterios.md) ---
+
+MAX_TURNOS_ANTERIORES = 40
+MAX_CARACTERES_ANTERIORES = 40_000
+
+CLOSE_TOKEN_INVALIDO = 4401
+CLOSE_MENSAGEM_INVALIDA = 4400
+CLOSE_OUTRA_CONEXAO = 4409
+
+MENSAGENS_ERRO: dict[str, str] = {
+    "TRANSCRICAO_FALHOU": "Não consegui entender o áudio. Pode gravar sua resposta de novo?",
+    "ENTREVISTADOR_FALHOU": "O entrevistador não conseguiu responder agora. Grave sua resposta de novo.",
+    "VOZ_FALHOU": "Não consegui gerar a voz da pergunta. Grave sua resposta de novo.",
+    "MENSAGEM_INVALIDA": "Recebi uma mensagem que não entendi. Tente de novo.",
+    "RETOMADA_INVALIDA": "Não consegui retomar esta entrevista.",
+}
+
+
+class FalhaTurno(Exception):
+    def __init__(self, codigo: str) -> None:
+        super().__init__(codigo)
+        self.codigo = codigo
+
+
+def validar_turnos_anteriores(valor: Any) -> list[Turno] | None:
+    """`None` = inválido. Ausente vira lista vazia (entrevista nova)."""
+    if valor is None:
+        return []
+    if not isinstance(valor, list) or len(valor) > MAX_TURNOS_ANTERIORES:
+        return None
+    turnos: list[Turno] = []
+    total = 0
+    for item in valor:
+        if not isinstance(item, dict):
+            return None
+        role, texto = item.get("role"), item.get("texto")
+        if role not in ("user", "assistant") or not isinstance(texto, str) or not texto.strip():
+            return None
+        total += len(texto)
+        turnos.append({"role": role, "content": texto})
+    if total > MAX_CARACTERES_ANTERIORES:
+        return None
+    return turnos
+
+
+async def _enviar_erro(websocket: WebSocket, codigo: str) -> None:
+    await websocket.send_json({"tipo": "erro", "codigo": codigo, "mensagem": MENSAGENS_ERRO[codigo]})
+
+
+async def _etapa(codigo: str, tentativa_id: UUID, funcao, *args, **kwargs):
+    """Roda uma chamada bloqueante (Whisper, LLM, Polly) fora do event loop; falha vira `FalhaTurno`."""
+    try:
+        return await asyncio.to_thread(funcao, *args, **kwargs)
+    except Exception:
+        # Exceção completa só no log; nunca a transcrição, o áudio ou o token.
+        logger.exception("Falha no turno da entrevista (tentativa_id=%s, codigo=%s)", tentativa_id, codigo)
+        raise FalhaTurno(codigo) from None
+
+
+async def _gerar_e_enviar(
+    websocket: WebSocket,
+    tentativa_id: UUID,
+    contexto_vaga: str,
+    turnos: list[Turno],
+    texto_usuario: str | None,
+    retomada: bool = False,
+) -> None:
+    """Gera a próxima fala, a voz e envia. Só grava no histórico depois do envio."""
+    historico = [*turnos, {"role": "user", "content": texto_usuario}] if texto_usuario is not None else list(turnos)
+    if retomada:
+        resposta = await _etapa("ENTREVISTADOR_FALHOU", tentativa_id, run_interviewer, llm, contexto_vaga, historico, retomada=True)
+    else:
+        resposta = await _etapa("ENTREVISTADOR_FALHOU", tentativa_id, run_interviewer, llm, contexto_vaga, historico)
+    audio = await _etapa("VOZ_FALHOU", tentativa_id, tts.synthesize, polly_client, resposta)
     await websocket.send_json(
         {
             "tipo": "pergunta",
@@ -88,32 +169,66 @@ async def _send_pergunta(websocket: WebSocket, texto_usuario: str | None, respos
             "mimeType": tts.MIME_TYPE,
         },
     )
+    if texto_usuario is not None:
+        turnos.append({"role": "user", "content": texto_usuario})
+    turnos.append({"role": "assistant", "content": resposta})
 
 
 @app.websocket("/interview")
 async def interview(websocket: WebSocket) -> None:
     """
-    Entrevista ao vivo, turno a turno (fase-2-criterios.md). Token efêmero (emitido
-    pelo Kotlin em `POST /tentativas/:id/voice-token`) vem na query string do
-    handshake — validado ANTES de aceitar a conexão, nunca chama STT/LLM/TTS se
-    inválido/expirado.
+    Entrevista ao vivo, turno a turno. O token (emitido pelo Kotlin em
+    `POST /tentativas/:id/voice-token`, validade de 2 min) vem na query string e é validado
+    ANTES de aceitar a conexão; cada token abre uma conexão só. Uma conexão nova da mesma
+    Tentativa derruba a anterior com `4409`. Com `turnosAnteriores` no `start`, a entrevista
+    continua de onde parou em vez de começar do zero.
     """
-    token = websocket.query_params.get("token")
-    if verify_voice_token(token, settings.voice_token_secret, int(time.time())) is None:
-        await websocket.close(code=4401)
+    claims = verify_voice_token_claims(websocket.query_params.get("token"), settings.voice_token_secret, int(time.time()))
+    if claims is None or not tokens_usados.consumir(claims.assinatura, claims.exp_epoch_seconds):
+        await websocket.close(code=CLOSE_TOKEN_INVALIDO)
         return
 
     await websocket.accept()
+    tentativa_id = claims.tentativa_id
 
     try:
         start = await websocket.receive_json()
     except WebSocketDisconnect:
         return
-
-    if start.get("tipo") != "start":
-        await websocket.close(code=4400)
+    except ValueError:  # não era JSON
+        await websocket.close(code=CLOSE_MENSAGEM_INVALIDA)
         return
 
+    if not isinstance(start, dict) or start.get("tipo") != "start" or not start.get("vagaTitulo"):
+        await websocket.close(code=CLOSE_MENSAGEM_INVALIDA)
+        return
+
+    turnos = validar_turnos_anteriores(start.get("turnosAnteriores"))
+    if turnos is None:
+        await _enviar_erro(websocket, "RETOMADA_INVALIDA")
+        await websocket.close(code=CLOSE_MENSAGEM_INVALIDA)
+        return
+
+    anterior = conexoes_ativas.registrar(tentativa_id, websocket)
+    if anterior is not None:
+        try:
+            await anterior.close(code=CLOSE_OUTRA_CONEXAO)
+        except Exception:  # a anterior já pode ter caído sozinha
+            pass
+
+    try:
+        await _conduzir(websocket, tentativa_id, start, turnos)
+    except WebSocketDisconnect:
+        pass
+    except RuntimeError:
+        # Envio depois do fechamento (a conexão foi substituída por outra no meio do turno).
+        if conexoes_ativas.ativa(tentativa_id, websocket):
+            raise
+    finally:
+        conexoes_ativas.remover(tentativa_id, websocket)
+
+
+async def _conduzir(websocket: WebSocket, tentativa_id: UUID, start: dict, turnos: list[Turno]) -> None:
     contexto_vaga = build_contexto_vaga(
         start["vagaTitulo"],
         start.get("vagaDescricao"),
@@ -122,40 +237,40 @@ async def interview(websocket: WebSocket) -> None:
         perguntas_sugeridas=start.get("perguntasSugeridas"),
         kb_usuario=start.get("kbUsuario"),
     )
-    turnos: list[Turno] = []
 
     try:
-        resposta = run_interviewer(llm, contexto_vaga, turnos)
-        turnos.append({"role": "assistant", "content": resposta})
-        await _send_pergunta(websocket, texto_usuario=None, resposta=resposta)
-    except Exception as exc:  # qualquer falha vira mensagem de erro pro cliente, conexão continua
-        await websocket.send_json({"tipo": "erro", "mensagem": str(exc)})
+        await _gerar_e_enviar(websocket, tentativa_id, contexto_vaga, turnos, texto_usuario=None, retomada=bool(turnos))
+    except FalhaTurno as falha:
+        await _enviar_erro(websocket, falha.codigo)
 
-    while True:
+    while conexoes_ativas.ativa(tentativa_id, websocket):
         try:
             message = await websocket.receive_json()
-        except WebSocketDisconnect:
-            return
+        except ValueError:
+            await _enviar_erro(websocket, "MENSAGEM_INVALIDA")
+            continue
 
-        tipo = message.get("tipo")
+        tipo = message.get("tipo") if isinstance(message, dict) else None
 
         if tipo == "end":
             await websocket.send_json({"tipo": "encerrado"})
             await websocket.close()
             return
 
-        if tipo != "audio":
-            await websocket.send_json({"tipo": "erro", "mensagem": f"Tipo de mensagem desconhecido: {tipo}"})
+        if tipo != "audio" or not isinstance(message.get("audioBase64"), str):
+            await _enviar_erro(websocket, "MENSAGEM_INVALIDA")
             continue
 
         try:
-            audio_bytes = base64.b64decode(message["audioBase64"])
-            texto_usuario = stt.transcribe(openai_client, audio_bytes, message.get("mimeType", "audio/webm"))
-            # só grava em `turnos` depois que os dois passos derem certo — senão um turno
-            # do usuário fica preso no histórico sem nunca ter sido enviado ao cliente.
-            resposta = run_interviewer(llm, contexto_vaga, [*turnos, {"role": "user", "content": texto_usuario}])
-            turnos.append({"role": "user", "content": texto_usuario})
-            turnos.append({"role": "assistant", "content": resposta})
-            await _send_pergunta(websocket, texto_usuario=texto_usuario, resposta=resposta)
-        except Exception as exc:  # mesma razão do try acima
-            await websocket.send_json({"tipo": "erro", "mensagem": str(exc)})
+            audio_bytes = base64.b64decode(message["audioBase64"], validate=True)
+        except (binascii.Error, ValueError):
+            await _enviar_erro(websocket, "MENSAGEM_INVALIDA")
+            continue
+
+        try:
+            texto_usuario = await _etapa(
+                "TRANSCRICAO_FALHOU", tentativa_id, stt.transcribe, openai_client, audio_bytes, message.get("mimeType", "audio/webm")
+            )
+            await _gerar_e_enviar(websocket, tentativa_id, contexto_vaga, turnos, texto_usuario=texto_usuario)
+        except FalhaTurno as falha:
+            await _enviar_erro(websocket, falha.codigo)
