@@ -322,3 +322,21 @@ def test_despedida_usa_o_prompt_de_despedida_e_o_estado_vai_para_o_llm():
     assert fala == FalaEntrevistador("Obrigado!", "despedida")
     assert conteudos[-1] == interviewer.load_despedida_prompt("tempo")
     assert "Roteiro: x" in conteudos
+
+
+def test_estado_diz_o_bloco_da_proxima_e_guarda_a_pergunta_do_candidato_para_a_7():
+    estado = EstadoRoteiro(fim_sessao=int(time.time()) + 3600, numero_pergunta=5)
+    linha = estado.descricao()
+    assert "A próxima pergunta é a 6 de 7 (específica da vaga)" in linha
+    assert "só acontece na pergunta 7" in linha
+    estado.numero_pergunta = 6
+    assert "A próxima pergunta é a 7: pergunte se a pessoa tem alguma pergunta" in estado.descricao()
+    estado.numero_pergunta = 7
+    assert "a última" in estado.descricao()
+
+
+def test_logs_do_servico_saem_em_info():
+    import logging
+
+    assert logging.getLogger("ensaia.voz").getEffectiveLevel() == logging.INFO
+    assert logging.getLogger("ensaia.avaliador").getEffectiveLevel() == logging.INFO

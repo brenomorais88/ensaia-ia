@@ -18,6 +18,14 @@ from app.pipeline import stt, tts
 from app.roteiro import TOTAL_PERGUNTAS, EstadoRoteiro
 from app.sessions import ConexoesAtivas, TokensUsados
 
+# Sem isto os `logger.info` do serviço não aparecem no `docker logs` (o uvicorn só configura
+# os loggers dele). Visto no teste de HML de 18/12: contexto, fim e tempo por nó não saíam.
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+logging.getLogger("ensaia").addHandler(_handler)
+logging.getLogger("ensaia").setLevel(logging.INFO)
+logging.getLogger("ensaia").propagate = False
+
 logger = logging.getLogger("ensaia.voz")
 
 app = FastAPI(title="Ensaia IA")

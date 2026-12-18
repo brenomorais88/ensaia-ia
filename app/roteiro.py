@@ -36,17 +36,27 @@ class EstadoRoteiro:
     respondida: bool = False
 
     def descricao(self) -> str:
-        """Linha de estado para o LLM."""
+        """
+        Linha de estado para o LLM. Diz o bloco exato da próxima pergunta: no teste de HML de
+        18/12 o LLM pulou a pergunta específica da vaga e perguntou "tem alguma pergunta para
+        nós?" na 6, deixando a 7 sem pergunta.
+        """
         if self.numero_pergunta == 0:
             return f"Roteiro: a próxima fala é a pergunta 1 de {TOTAL_PERGUNTAS} ({BLOCOS[1]})."
         atual = f"pergunta {self.numero_pergunta} de {TOTAL_PERGUNTAS} ({BLOCOS[self.numero_pergunta]})"
         proxima = self.numero_pergunta + 1
+        if proxima > TOTAL_PERGUNTAS:
+            return f"Roteiro: a entrevista está na {atual}, a última. Se precisar, faça um aprofundamento dela."
+        if proxima == TOTAL_PERGUNTAS:
+            instrucao = 'A próxima pergunta é a 7: pergunte se a pessoa tem alguma pergunta para vocês.'
+        else:
+            instrucao = (
+                f"A próxima pergunta é a {proxima} de {TOTAL_PERGUNTAS} ({BLOCOS[proxima]}). "
+                'Não pergunte se a pessoa tem perguntas para vocês: isso só acontece na pergunta 7.'
+            )
         if self.aprofundamentos >= MAX_APROFUNDAMENTOS:
-            return f"Roteiro: a entrevista está na {atual} e já houve aprofundamento. A próxima fala é a pergunta {proxima} de {TOTAL_PERGUNTAS} ({BLOCOS[proxima]})."
-        return (
-            f"Roteiro: a entrevista está na {atual}. A próxima fala é um aprofundamento desta pergunta, "
-            f"se a resposta ficou vaga, ou a pergunta {proxima} de {TOTAL_PERGUNTAS} ({BLOCOS[proxima]})."
-        )
+            return f"Roteiro: a entrevista está na {atual} e já houve aprofundamento. {instrucao}"
+        return f"Roteiro: a entrevista está na {atual}. Faça um aprofundamento desta pergunta se a resposta ficou vaga; senão, siga. {instrucao}"
 
     def registrar_resposta(self) -> None:
         self.respostas += 1
