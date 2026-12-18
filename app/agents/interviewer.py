@@ -15,7 +15,9 @@ from typing import TypedDict
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
 
-MODEL = "gpt-5-nano"  # mesma decisão de custo do avaliador (fase-1-criterios.md)
+from app.models import CHAT_MODEL
+
+MODEL = CHAT_MODEL  # mesmo modelo do avaliador (app/models.py)
 _PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_system.md"
 _RETOMADA_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_retomada.md"
 

@@ -10,8 +10,8 @@ Agente avaliador — grafo multi-nó (fase-3-criterios.md). Duas camadas:
    lista já atualizada). Em paralelo com esses dois: `usuario_kb` (comportamental,
    agnóstico de vaga, sem histórico de perguntas).
 
-Cada nó tem seu próprio modelo (todos `gpt-5-nano` por ora, mas a arquitetura não tem
-um `MODEL` único compartilhado — ver `NODE_MODELS`).
+Cada nó tem seu próprio modelo (todos `OPENAI_CHAT_MODEL` por ora, ver app/models.py; a
+arquitetura não tem um `MODEL` único compartilhado — ver `NODE_MODELS`).
 """
 
 from pathlib import Path
@@ -21,19 +21,21 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
 
+from app.models import CHAT_MODEL
+
 _PROMPTS_DIR = Path(__file__).parent.parent / "prompts"
 
 NODE_MODELS: dict[str, str] = {
-    "escuta_resposta": "gpt-5-nano",
-    "clareza": "gpt-5-nano",
-    "exemplos_concretos": "gpt-5-nano",
-    "fechamento": "gpt-5-nano",
-    "estrutura_resposta": "gpt-5-nano",
-    "concisao": "gpt-5-nano",
-    "texto_feedback": "gpt-5-nano",
-    "objetivo_kb": "gpt-5-nano",
-    "planejador_perguntas": "gpt-5-nano",
-    "usuario_kb": "gpt-5-nano",
+    "escuta_resposta": CHAT_MODEL,
+    "clareza": CHAT_MODEL,
+    "exemplos_concretos": CHAT_MODEL,
+    "fechamento": CHAT_MODEL,
+    "estrutura_resposta": CHAT_MODEL,
+    "concisao": CHAT_MODEL,
+    "texto_feedback": CHAT_MODEL,
+    "objetivo_kb": CHAT_MODEL,
+    "planejador_perguntas": CHAT_MODEL,
+    "usuario_kb": CHAT_MODEL,
 }
 
 _PILARES: dict[str, str] = {
