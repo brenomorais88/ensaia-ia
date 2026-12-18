@@ -38,7 +38,7 @@
 ## 3. LangSmith
 
 - Ligado pelas variáveis padrão (`LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`,
-  `LANGSMITH_PROJECT=ensaia-hml`). Sem elas, nada muda.
+  `LANGSMITH_PROJECT=ensaia-ia`). Sem elas, nada muda.
 - Só o avaliador e o entrevistador; o áudio nunca vai.
 - Nome de cada trace com o id da Tentativa, para achar a sessão.
 
@@ -71,4 +71,6 @@
 - `stt.transcribe` devolve `Transcricao`, um `str` com `segundos`: quem só usa o texto não muda.
 - O envio do uso nunca espera: vira uma tarefa em segundo plano antes do `fim`/`encerrado` e no
   fechamento da conexão, uma vez por conexão.
+- O LangSmith já estava ligado em HML (projeto `ensaia-ia`, 43 traces em 18/12); a Etapa 7 só acrescenta o id
+  da Tentativa e os nomes `entrevistador` e `avaliador`. Nenhuma chave nova foi criada.
 - O avaliador recebe `tentativaId` do back (campo novo e opcional no `/veredito`) só para o trace.
