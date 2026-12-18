@@ -190,3 +190,16 @@ def test_logs_da_entrevista_nao_levam_transcricao_fala_nem_token(pipeline, caplo
     assert FALA not in texto
     assert token not in texto
     assert token.split(":")[-1] not in texto
+
+
+def test_url_do_websocket_sai_do_log_do_uvicorn_sem_o_token():
+    """A linha que o uvicorn escreve para cada conexão não leva o token de voz."""
+    registro = logging.LogRecord(
+        "uvicorn.error", logging.INFO, __file__, 0,
+        '%s - "WebSocket %s" [accepted]', ("172.18.0.1:35374", "/interview?token=abc%3Adef%3A123%3Asig"), None,
+    )
+    for f in logging.getLogger("uvicorn.error").filters:
+        f.filter(registro)
+    mensagem = registro.getMessage()
+    assert "abc" not in mensagem and "sig" not in mensagem
+    assert "/interview?token=***" in mensagem
