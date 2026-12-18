@@ -470,6 +470,7 @@ def run_evaluator(
     kb_usuario_anterior: str | None = None,
     numero_tentativa: int | None = None,
     tentativas_anteriores: int | None = None,
+    tentativa_id: str | None = None,
 ) -> EvaluatorState:
     app = build_graph(llms)
     inicio = time.monotonic()
@@ -486,6 +487,8 @@ def run_evaluator(
             "kb_usuario_anterior": kb_usuario_anterior,
             "usages": [],
         },
+        # LangSmith (Fase MVP-7 §3): o trace leva o id da Tentativa para achar a sessão.
+        config={"run_name": "avaliador", "metadata": {"tentativa_id": tentativa_id, "numero_tentativa": numero_tentativa}, "tags": ["avaliador"]},
     )
     logger.info("grafo do avaliador duracao_ms=%d", int((time.monotonic() - inicio) * 1000))
     return result
