@@ -16,6 +16,7 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import app.main as main_module
+from app.agents.interviewer import FalaEntrevistador
 from app.main import app
 
 client = TestClient(app)
@@ -35,10 +36,10 @@ def fake_synthesize(client, text):
     return b"audio-fake-bytes"
 
 
-def fake_run_interviewer(llm, contexto_vaga, turnos):
+def fake_run_interviewer(llm, contexto_vaga, turnos, **kwargs):
     if not turnos:
-        return "Oi! Me conta sobre sua experiência."
-    return "Legal, e sobre desafios técnicos?"
+        return FalaEntrevistador("Oi! Me conta sobre sua experiência.", "pergunta")
+    return FalaEntrevistador("Legal, e sobre desafios técnicos?", "pergunta")
 
 
 def test_websocket_sem_token_fecha_com_4401():

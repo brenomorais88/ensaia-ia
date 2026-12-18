@@ -26,7 +26,7 @@ def test_turno_de_abertura_usa_o_prompt_estatico_e_o_contexto_da_vaga():
 
     resposta = run_interviewer(llm, contexto, turnos=[])
 
-    assert resposta == "Oi! Me conta sobre sua experiência com Python."
+    assert resposta.texto == "Oi! Me conta sobre sua experiência com Python."
     mensagens = llm.captured_messages[0]
     assert mensagens[0] == {"role": "system", "content": load_system_prompt()}
     conteudos = [m["content"] for m in mensagens]
@@ -44,7 +44,7 @@ def test_turno_seguinte_inclui_o_historico_da_conversa_e_nao_repete_a_instrucao_
 
     resposta = run_interviewer(llm, contexto, turnos)
 
-    assert resposta == "Legal, e como você lidou com o prazo apertado?"
+    assert resposta.texto == "Legal, e como você lidou com o prazo apertado?"
     mensagens = llm.captured_messages[0]
     assert {"role": "assistant", "content": "Oi! Me conta sobre sua experiência com Python."} in mensagens
     assert {"role": "user", "content": "Trabalhei 3 anos com Django."} in mensagens

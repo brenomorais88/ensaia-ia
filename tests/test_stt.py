@@ -24,6 +24,7 @@ def test_transcricao_fixa_o_idioma_em_portugues():
     assert stt.transcribe(client, b"audio", "audio/webm") == "olá"
     assert transcriptions.chamadas[0]["language"] == "pt"
     assert transcriptions.chamadas[0]["model"] == "whisper-1"
+    assert transcriptions.chamadas[0]["prompt"] == stt.PROMPT_LITERAL
 
 
 def test_extensao_segue_o_tipo_do_audio():

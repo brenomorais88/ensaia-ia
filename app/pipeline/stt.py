@@ -23,6 +23,11 @@ _EXTENSION_BY_MIME_TYPE: dict[str, str] = {
 # em outra língua (visto em HML: um áudio em português transcrito em italiano).
 IDIOMA = "pt"
 
+# Fase MVP-2 §5: o Whisper tende a "limpar" a fala (tira hesitações, corrige a frase). Um
+# prompt no mesmo estilo de fala espontânea faz ele transcrever o que a pessoa disse de fato;
+# o avaliador da Etapa 3 cita trechos literais e depende disso.
+PROMPT_LITERAL = "Hã, então, é... tipo, eu acho que, assim, a gente fez, né, uma parada meio que..."
+
 
 def build_client(api_key: str) -> OpenAI:
     return OpenAI(api_key=api_key)
@@ -33,5 +38,5 @@ def transcribe(client: OpenAI, audio_bytes: bytes, mime_type: str) -> str:
     audio_file = BytesIO(audio_bytes)
     audio_file.name = f"turno.{extension}"
 
-    result = client.audio.transcriptions.create(model="whisper-1", file=audio_file, language=IDIOMA)
+    result = client.audio.transcriptions.create(model="whisper-1", file=audio_file, language=IDIOMA, prompt=PROMPT_LITERAL)
     return result.text
