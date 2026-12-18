@@ -64,7 +64,7 @@ Regras, aplicadas pelo servidor depois de cada resposta do LLM:
 - `VoiceTokenClaims` ganha `fim_sessao: int | None` (claim `fimSessao`). Ausente → agora + 25 min.
 - Novo `app/backend.py`: `buscar_contexto(tentativa_id) -> ContextoEntrevista`, `GET
   {BACKEND_INTERNAL_URL}/internal/tentativas/{id}/contexto-entrevista` com o header
-  `veredito-service-token`, timeout 5 s, rodando fora do event loop.
+  `x-veredito-service-token`, timeout 5 s, rodando fora do event loop.
 - Falha (rede, timeout, status diferente de 200) → `{"tipo":"erro","codigo":"CONTEXTO_FALHOU"}` e
   fecha com `4503`, antes de qualquer chamada ao LLM.
 - `build_contexto_vaga` passa a receber `senioridade`. Os campos de vaga e KB do `start` são ignorados.
