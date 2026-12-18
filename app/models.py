@@ -11,3 +11,6 @@ import os
 DEFAULT_CHAT_MODEL = "gpt-6-luna"
 
 CHAT_MODEL = os.environ.get("OPENAI_CHAT_MODEL", "").strip() or DEFAULT_CHAT_MODEL
+
+# Fase MVP-3: o nó da análise por pergunta pode usar outro modelo, se a calibração pedir.
+ANALISE_MODEL = os.environ.get("OPENAI_ANALISE_MODEL", "").strip() or CHAT_MODEL

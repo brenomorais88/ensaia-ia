@@ -46,7 +46,8 @@ def veredito(request: Request, payload: dict[str, Any]) -> dict:
     notaEscutaResposta, notaClareza, notaExemplosConcretos, notaFechamento,
     notaEstruturaResposta, notaConcisao, kbObjetivoAtualizado, perguntasAtualizadas,
     perguntasSugeridas, kbUsuarioAtualizado, inputTokensFresh, inputTokensCached,
-    outputTokens}`.
+    outputTokens, analisePerguntas, prioridades}`. Desde a Fase MVP-3 a entrada também traz
+    `numeroTentativa` e `tentativasAnteriores`.
     """
     provided_token = request.headers.get(VEREDITO_SERVICE_TOKEN_HEADER)
     if not verify_veredito_service_token(provided_token, settings.veredito_service_token):
@@ -61,6 +62,8 @@ def veredito(request: Request, payload: dict[str, Any]) -> dict:
         kb_objetivo_anterior=payload.get("kbObjetivoAnterior"),
         perguntas_anteriores=perguntas_anteriores,
         kb_usuario_anterior=payload.get("kbUsuarioAnterior"),
+        numero_tentativa=payload.get("numeroTentativa"),
+        tentativas_anteriores=payload.get("tentativasAnteriores"),
     )
 
     tokens = {"input_tokens_fresh": 0, "input_tokens_cached": 0, "output_tokens": 0}
@@ -86,6 +89,9 @@ def veredito(request: Request, payload: dict[str, Any]) -> dict:
         "inputTokensFresh": tokens["input_tokens_fresh"],
         "inputTokensCached": tokens["input_tokens_cached"],
         "outputTokens": tokens["output_tokens"],
+        # Fase MVP-3: análise por pergunta e prioridades (null se o nó não produziu).
+        "analisePerguntas": result.get("analise_perguntas"),
+        "prioridades": result.get("prioridades"),
     }
 
 
