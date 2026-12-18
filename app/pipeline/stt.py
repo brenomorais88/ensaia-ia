@@ -29,14 +29,36 @@ IDIOMA = "pt"
 PROMPT_LITERAL = "Hã, então, é... tipo, eu acho que, assim, a gente fez, né, uma parada meio que..."
 
 
+class Transcricao(str):
+    """
+    O texto transcrito, com a duração do áudio em `segundos` (Fase MVP-7 §1: o Whisper cobra por
+    minuto). É um `str` para quem só quer o texto continuar igual.
+    """
+
+    segundos: float = 0.0
+
+    def __new__(cls, texto: str, segundos: float = 0.0):
+        obj = super().__new__(cls, texto)
+        obj.segundos = segundos
+        return obj
+
+
 def build_client(api_key: str) -> OpenAI:
     return OpenAI(api_key=api_key)
 
 
-def transcribe(client: OpenAI, audio_bytes: bytes, mime_type: str) -> str:
+def transcribe(client: OpenAI, audio_bytes: bytes, mime_type: str) -> Transcricao:
     extension = _EXTENSION_BY_MIME_TYPE.get(mime_type, "webm")
     audio_file = BytesIO(audio_bytes)
     audio_file.name = f"turno.{extension}"
 
-    result = client.audio.transcriptions.create(model="whisper-1", file=audio_file, language=IDIOMA, prompt=PROMPT_LITERAL)
-    return result.text
+    # `verbose_json` traz `duration` (segundos), que é o que o Whisper cobra. O texto é o mesmo.
+    result = client.audio.transcriptions.create(
+        model="whisper-1", file=audio_file, language=IDIOMA, prompt=PROMPT_LITERAL, response_format="verbose_json",
+    )
+    duracao = getattr(result, "duration", None)
+    try:
+        segundos = max(float(duracao), 0.0) if duracao is not None else 0.0
+    except (TypeError, ValueError):
+        segundos = 0.0
+    return Transcricao(result.text, segundos)

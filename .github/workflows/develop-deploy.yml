@@ -147,6 +147,12 @@ jobs:
               --restart=always \
               --network ensaia-hml-net \
               --env-file /home/ubuntu/ensaia/.env-ia.hml \
+              --log-driver=awslogs \
+              --log-opt awslogs-region=sa-east-1 \
+              --log-opt awslogs-group=/ensaia/hml/voz \
+              --log-opt awslogs-stream=ensaia-ia \
+              --log-opt mode=non-blocking \
+              --log-opt max-buffer-size=4m \
               --memory=256m \
               --cpus=0.5 \
               -p 8081:8081 \

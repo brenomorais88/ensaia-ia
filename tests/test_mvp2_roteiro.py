@@ -46,7 +46,7 @@ def entrevista(monkeypatch):
     """
     estado = SimpleNamespace(roteiro=[], chamadas=[], transcricoes=0)
 
-    def run(llm, contexto, turnos, retomada=False, estado_roteiro=None, despedida=None):
+    def run(llm, contexto, turnos, retomada=False, estado_roteiro=None, despedida=None, **_):
         estado.chamadas.append(
             {"contexto": contexto, "turnos": [dict(t) for t in turnos], "estado_roteiro": estado_roteiro,
              "despedida": despedida, "retomada": retomada}

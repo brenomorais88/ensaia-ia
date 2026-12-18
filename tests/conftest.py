@@ -30,3 +30,19 @@ def contexto_do_backend(monkeypatch):
 
     monkeypatch.setattr(main_module, "buscar_contexto", buscar)
     return chamadas
+
+
+@pytest.fixture(autouse=True)
+def uso_enviado(monkeypatch):
+    """Fase MVP-7: o uso de cada conexão vai ao backend; nos testes, um backend falso que registra os envios."""
+    import app.main as main_module
+
+    envios: list = []
+
+    def enviar(base_url, token, tentativa_id, corpo):
+        envios.append((tentativa_id, corpo))
+        return True
+
+    monkeypatch.setattr(main_module, "enviar_uso", enviar)
+    monkeypatch.setattr(main_module, "ESPERA_NOVA_TENTATIVA_USO", 0.01)
+    return envios

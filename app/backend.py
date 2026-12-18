@@ -57,3 +57,20 @@ def buscar_contexto(base_url: str, token_servico: str, tentativa_id: UUID) -> Co
         perguntas_sugeridas=dados.get("perguntasSugeridas"),
         kb_usuario=dados.get("kbUsuario"),
     )
+
+
+def enviar_uso(base_url: str, token_servico: str, tentativa_id: UUID, uso: dict) -> bool:
+    """
+    Fase MVP-7 §2: soma o uso de uma conexão no back. Bloqueante: chamar fora do event loop.
+    Devolve `True` se o back aceitou (200), `False` em qualquer falha, sem lançar.
+    """
+    try:
+        resposta = httpx.post(
+            f"{base_url}/internal/tentativas/{tentativa_id}/uso-voz",
+            headers={VEREDITO_SERVICE_TOKEN_HEADER: token_servico},
+            json=uso,
+            timeout=TIMEOUT_SEGUNDOS,
+        )
+    except httpx.HTTPError:
+        return False
+    return resposta.status_code == 200
