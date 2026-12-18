@@ -7,10 +7,15 @@ conexão do WebSocket.
 
 Grafo de um nó só (LangGraph), mesmo padrão do avaliador — o entrevistador não precisa
 de ramificação nenhuma pra decidir a próxima fala.
+
+Fase MVP-2 (specs/fase-mvp-2-criterios.md): roteiro de 7 perguntas. O LLM devolve a fala e
+o tipo dela em JSON; quem conta as perguntas e decide o fim é o servidor (`app/roteiro.py`).
 """
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, StateGraph
@@ -20,6 +25,28 @@ from app.models import CHAT_MODEL
 MODEL = CHAT_MODEL  # mesmo modelo do avaliador (app/models.py)
 _PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_system.md"
 _RETOMADA_PROMPT_PATH = Path(__file__).parent.parent / "prompts" / "interviewer_retomada.md"
+_DESPEDIDA_PROMPT_PATHS = {
+    "roteiro": Path(__file__).parent.parent / "prompts" / "interviewer_despedida.md",
+    "turnos": Path(__file__).parent.parent / "prompts" / "interviewer_despedida.md",
+    "tempo": Path(__file__).parent.parent / "prompts" / "interviewer_despedida_tempo.md",
+}
+
+TipoFala = Literal["pergunta", "aprofundamento", "despedida"]
+MotivoFim = Literal["roteiro", "tempo", "turnos"]
+
+_ROTULO_SENIORIDADE = {
+    "estagio": "Estágio",
+    "junior": "Júnior",
+    "pleno": "Pleno",
+    "senior": "Sênior",
+    "lideranca": "Liderança",
+}
+
+
+@dataclass(frozen=True)
+class FalaEntrevistador:
+    texto: str
+    tipo: TipoFala
 
 INSTRUCAO_CUMPRIMENTO = "Esta é a primeira mensagem da sessão. Cumprimente brevemente e faça a primeira pergunta."
 
@@ -34,6 +61,27 @@ _DESCRICAO_POR_ESTILO: dict[str, str] = {
 
 def load_system_prompt() -> str:
     return _PROMPT_PATH.read_text(encoding="utf-8").strip()
+
+
+def load_despedida_prompt(motivo: MotivoFim) -> str:
+    return _DESPEDIDA_PROMPT_PATHS[motivo].read_text(encoding="utf-8").strip()
+
+
+def parse_fala(conteudo: str, padrao: TipoFala) -> FalaEntrevistador:
+    """
+    Lê `{"fala": ..., "tipo": ...}`. Resposta fora do formato vira a fala inteira com o tipo
+    padrão: o servidor corrige a contagem de qualquer jeito (app/roteiro.py).
+    """
+    texto, tipo = conteudo.strip(), padrao
+    try:
+        dados = json.loads(conteudo)
+    except (TypeError, ValueError):
+        dados = None
+    if isinstance(dados, dict) and isinstance(dados.get("fala"), str) and dados["fala"].strip():
+        texto = dados["fala"].strip()
+        if dados.get("tipo") in ("pergunta", "aprofundamento", "despedida"):
+            tipo = dados["tipo"]
+    return FalaEntrevistador(texto=texto, tipo=tipo)
 
 
 def load_retomada_prompt() -> str:
@@ -53,11 +101,12 @@ def build_contexto_vaga(
     kb_objetivo: str | None = None,
     perguntas_sugeridas: str | None = None,
     kb_usuario: str | None = None,
+    senioridade: str | None = None,
 ) -> str:
     """
     `kb_objetivo`/`perguntas_sugeridas`/`kb_usuario` vêm do avaliador da tentativa
-    anterior deste mesmo Objetivo (fase-3-criterios.md) — o front busca no Kotlin e
-    repassa na mensagem `start` do WebSocket. Ausentes na primeira tentativa de um
+    anterior deste mesmo Objetivo (fase-3-criterios.md) — desde a Fase MVP-2 o serviço de voz
+    busca no Kotlin, servidor a servidor (app/backend.py). Ausentes na primeira tentativa de um
     Objetivo novo, sem problema (entrevista roda só com a vaga).
     """
     estilo = estilo_entrevistador or _ESTILO_PADRAO
@@ -66,7 +115,8 @@ def build_contexto_vaga(
     contexto = (
         f"Vaga: {vaga_titulo}\n"
         f"Descrição da vaga: {descricao}\n"
-        f"Estilo da entrevista: {estilo} — {estilo_descricao}"
+        f"Estilo da entrevista: {estilo} — {estilo_descricao}\n"
+        f"Senioridade da vaga: {_ROTULO_SENIORIDADE.get(senioridade or '', 'não informada')}"
     )
     if kb_objetivo:
         contexto += f"\n\nO que já se sabe sobre a pessoa nesta vaga/track (tentativas anteriores):\n{kb_objetivo}"
@@ -81,6 +131,8 @@ class InterviewerState(TypedDict):
     contexto_vaga: str
     turnos: list[Turno]
     retomada: bool
+    estado_roteiro: str | None
+    despedida: MotivoFim | None
     resposta: str | None
 
 
@@ -89,11 +141,16 @@ def _generate_node(state: InterviewerState, llm: ChatOpenAI) -> InterviewerState
 
     messages.append({"role": "system", "content": f"Contexto da vaga:\n{state['contexto_vaga']}"})
 
+    if state.get("estado_roteiro"):
+        messages.append({"role": "system", "content": state["estado_roteiro"]})
+
     if not state["turnos"]:
         messages.append({"role": "user", "content": INSTRUCAO_CUMPRIMENTO})
     else:
         messages.extend({"role": t["role"], "content": t["content"]} for t in state["turnos"])
-        if state.get("retomada"):
+        if state.get("despedida"):
+            messages.append({"role": "user", "content": load_despedida_prompt(state["despedida"])})
+        elif state.get("retomada"):
             messages.append({"role": "user", "content": load_retomada_prompt()})
 
     result = llm.invoke(messages)
@@ -108,8 +165,27 @@ def build_graph(llm: ChatOpenAI):
     return graph.compile()
 
 
-def run_interviewer(llm: ChatOpenAI, contexto_vaga: str, turnos: list[Turno], retomada: bool = False) -> str:
-    """`retomada=True` só na primeira fala de uma conexão que recebeu `turnosAnteriores`."""
+def run_interviewer(
+    llm: ChatOpenAI,
+    contexto_vaga: str,
+    turnos: list[Turno],
+    retomada: bool = False,
+    estado_roteiro: str | None = None,
+    despedida: MotivoFim | None = None,
+) -> FalaEntrevistador:
+    """
+    `retomada=True` só na primeira fala de uma conexão que recebeu `turnosAnteriores`.
+    `despedida` pede a fala final (fim do roteiro, do tempo ou dos turnos).
+    """
     app = build_graph(llm)
-    result = app.invoke({"contexto_vaga": contexto_vaga, "turnos": turnos, "retomada": retomada, "resposta": None})
-    return result["resposta"]
+    result = app.invoke(
+        {
+            "contexto_vaga": contexto_vaga,
+            "turnos": turnos,
+            "retomada": retomada,
+            "estado_roteiro": estado_roteiro,
+            "despedida": despedida,
+            "resposta": None,
+        }
+    )
+    return parse_fala(result["resposta"], "despedida" if despedida else "pergunta")

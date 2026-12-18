@@ -137,6 +137,10 @@ jobs:
             docker stop ensaia-ia 2>/dev/null && echo "Container anterior parado." || echo "Nenhum container anterior rodando."
             docker rm ensaia-ia 2>/dev/null || true
 
+            echo "== Fase MVP-2: URL interna do backend (não é segredo; mesma rede Docker) =="
+            grep -q '^BACKEND_INTERNAL_URL=' /home/ubuntu/ensaia/.env-ia.hml \
+              || echo 'BACKEND_INTERNAL_URL=http://ensaia-api:8080' >> /home/ubuntu/ensaia/.env-ia.hml
+
             echo "== Subindo novo container (limites de memória/CPU explícitos — mesma EC2 do backend) =="
             docker run -d \
               --name ensaia-ia \

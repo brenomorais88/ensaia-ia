@@ -9,3 +9,6 @@ sem se apresentar outra vez.
   próxima pergunta.
 
 Mantenha as regras de sempre: mensagem curta, no máximo uma pergunta.
+
+Responda com o mesmo JSON de sempre: {"fala": "...", "tipo": "pergunta" ou "aprofundamento"}.
+Ao refazer a pergunta que ficou sem resposta, use o tipo que ela tinha.
