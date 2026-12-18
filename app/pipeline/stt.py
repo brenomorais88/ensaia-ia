@@ -18,6 +18,12 @@ _EXTENSION_BY_MIME_TYPE: dict[str, str] = {
 }
 
 
+# A entrevista é só em português (decisão do MVP, 17/12). Sem fixar o idioma, o Whisper
+# tenta adivinhar a partir do áudio, e uma resposta curta ou mal gravada pode virar texto
+# em outra língua (visto em HML: um áudio em português transcrito em italiano).
+IDIOMA = "pt"
+
+
 def build_client(api_key: str) -> OpenAI:
     return OpenAI(api_key=api_key)
 
@@ -27,5 +33,5 @@ def transcribe(client: OpenAI, audio_bytes: bytes, mime_type: str) -> str:
     audio_file = BytesIO(audio_bytes)
     audio_file.name = f"turno.{extension}"
 
-    result = client.audio.transcriptions.create(model="whisper-1", file=audio_file)
+    result = client.audio.transcriptions.create(model="whisper-1", file=audio_file, language=IDIOMA)
     return result.text
