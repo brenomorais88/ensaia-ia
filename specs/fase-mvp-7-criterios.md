@@ -3,7 +3,7 @@
 > Etapa 7 do plano para fechar o MVP em HML. Decisões e contrato em
 > `ensaia-back › specs/fase-mvp-7-criterios.md` (§1.1, §1.7, §1.8 e §2.1 são a parte deste repo).
 >
-> **Status: RASCUNHO, aguardando revisão.**
+> **Status: perguntas respondidas em 18/12/2026 (LangSmith aprovado, com retenção curta).** Implementação só com o "execute" do Breno.
 
 ## 0. Ponto de partida (conferido em 18/12/2026, `develop`)
 
