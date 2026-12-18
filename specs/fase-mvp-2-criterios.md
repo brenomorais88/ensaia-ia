@@ -4,7 +4,7 @@
 > estão em `ensaia-back › specs/fase-mvp-2-criterios.md` (§1 e §3 são a parte deste repo). Este
 > é o repo principal da etapa; aqui está como o serviço de voz cumpre essa parte.
 >
-> **Status: RASCUNHO, aguardando revisão.**
+> **Status: APROVADO em 18/12/2026.** O Breno mandou executar; as perguntas da revisão ficaram com a resposta proposta.
 
 ## 0. Problema (conferido em 18/12/2026, `develop` em `27ffae1`)
 

@@ -3,7 +3,7 @@
 > Etapa 3 do plano para fechar o MVP em HML. Decisões, armazenamento e contrato em
 > `ensaia-back › specs/fase-mvp-3-criterios.md` (§1 e §2.2 são a parte deste repo).
 >
-> **Status: RASCUNHO, aguardando revisão.** Depende da Etapa 2.
+> **Status: APROVADO em 18/12/2026.** O Breno mandou executar; as perguntas da revisão ficaram com a resposta proposta.
 
 ## 0. Problema (conferido em 18/12/2026, `develop` em `27ffae1`)
 
