@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import logging
+import re
 import time
 from typing import Any
 from uuid import UUID
@@ -28,6 +29,30 @@ logging.getLogger("ensaia").setLevel(logging.INFO)
 logging.getLogger("ensaia").propagate = False
 
 logger = logging.getLogger("ensaia.voz")
+
+
+class _SemTokenNaUrl(logging.Filter):
+    """
+    O token de voz vai na query string do WebSocket, e o uvicorn loga a URL de cada conexão
+    ("WebSocket /interview?token=...") no `uvicorn.error` e no `uvicorn.access`. Aqui o valor
+    vira `***` antes de sair (Fase MVP-7 §4: nenhum token nos logs).
+    """
+
+    _TOKEN = re.compile(r"(token=)[^\s\"&]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            mensagem = record.getMessage()
+        except Exception:
+            return True
+        if "token=" in mensagem:
+            record.msg = self._TOKEN.sub(r"\1***", mensagem)
+            record.args = ()
+        return True
+
+
+for _nome in ("uvicorn.error", "uvicorn.access"):
+    logging.getLogger(_nome).addFilter(_SemTokenNaUrl())
 
 app = FastAPI(title="Ensaia IA")
 settings = load_settings()
