@@ -13,7 +13,7 @@ o tipo dela em JSON; quem conta as perguntas e decide o fim é o servidor (`app/
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -47,6 +47,8 @@ _ROTULO_SENIORIDADE = {
 class FalaEntrevistador:
     texto: str
     tipo: TipoFala
+    # Fase MVP-7 §1: tokens da chamada (entrada, cache, saída), para o custo da sessão.
+    uso: dict | None = field(default=None, compare=False)
 
 INSTRUCAO_CUMPRIMENTO = "Esta é a primeira mensagem da sessão. Cumprimente brevemente e faça a primeira pergunta."
 
@@ -134,6 +136,17 @@ class InterviewerState(TypedDict):
     estado_roteiro: str | None
     despedida: MotivoFim | None
     resposta: str | None
+    uso: dict | None
+
+
+def uso_da_resposta(result) -> dict:
+    """Tokens de uma resposta do LangChain: entrada total (cache incluído), parte em cache e saída."""
+    usage = getattr(result, "usage_metadata", None) or {}
+    return {
+        "entrada": int(usage.get("input_tokens", 0) or 0),
+        "cache": int((usage.get("input_token_details") or {}).get("cache_read", 0) or 0),
+        "saida": int(usage.get("output_tokens", 0) or 0),
+    }
 
 
 def _generate_node(state: InterviewerState, llm: ChatOpenAI) -> InterviewerState:
@@ -154,7 +167,7 @@ def _generate_node(state: InterviewerState, llm: ChatOpenAI) -> InterviewerState
             messages.append({"role": "user", "content": load_retomada_prompt()})
 
     result = llm.invoke(messages)
-    return {**state, "resposta": result.content}
+    return {**state, "resposta": result.content, "uso": uso_da_resposta(result)}
 
 
 def build_graph(llm: ChatOpenAI):
@@ -172,6 +185,7 @@ def run_interviewer(
     retomada: bool = False,
     estado_roteiro: str | None = None,
     despedida: MotivoFim | None = None,
+    tentativa_id: str | None = None,
 ) -> FalaEntrevistador:
     """
     `retomada=True` só na primeira fala de uma conexão que recebeu `turnosAnteriores`.
@@ -186,6 +200,9 @@ def run_interviewer(
             "estado_roteiro": estado_roteiro,
             "despedida": despedida,
             "resposta": None,
-        }
+            "uso": None,
+        },
+        # LangSmith (Fase MVP-7 §3): o trace leva o id da Tentativa para achar a sessão.
+        config={"run_name": "entrevistador", "metadata": {"tentativa_id": tentativa_id}, "tags": ["entrevistador"]},
     )
-    return parse_fala(result["resposta"], "despedida" if despedida else "pergunta")
+    return replace(parse_fala(result["resposta"], "despedida" if despedida else "pergunta"), uso=result.get("uso"))

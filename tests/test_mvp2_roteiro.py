@@ -46,7 +46,7 @@ def entrevista(monkeypatch):
     """
     estado = SimpleNamespace(roteiro=[], chamadas=[], transcricoes=0)
 
-    def run(llm, contexto, turnos, retomada=False, estado_roteiro=None, despedida=None):
+    def run(llm, contexto, turnos, retomada=False, estado_roteiro=None, despedida=None, **_):
         estado.chamadas.append(
             {"contexto": contexto, "turnos": [dict(t) for t in turnos], "estado_roteiro": estado_roteiro,
              "despedida": despedida, "retomada": retomada}
@@ -56,7 +56,7 @@ def entrevista(monkeypatch):
         tipo = estado.roteiro.pop(0) if estado.roteiro else "pergunta"
         return FalaEntrevistador(f"fala {len(estado.chamadas)}", tipo)
 
-    def transcribe(c, audio, mime):
+    def transcribe(c, audio, mime, **kw):
         estado.transcricoes += 1
         return f"resposta {estado.transcricoes}"
 

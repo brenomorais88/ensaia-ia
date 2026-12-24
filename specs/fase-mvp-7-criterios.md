@@ -3,7 +3,7 @@
 > Etapa 7 do plano para fechar o MVP em HML. Decisões e contrato em
 > `ensaia-back › specs/fase-mvp-7-criterios.md` (§1.1, §1.7, §1.8 e §2.1 são a parte deste repo).
 >
-> **Status: perguntas respondidas em 18/12/2026 (LangSmith aprovado, com retenção curta).** Implementação só com o "execute" do Breno.
+> **Status: implementado em 18/12/2026 ("execute" do Breno).** LangSmith aprovado, com retenção curta.
 
 ## 0. Ponto de partida (conferido em 18/12/2026, `develop`)
 
@@ -38,7 +38,7 @@
 ## 3. LangSmith
 
 - Ligado pelas variáveis padrão (`LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`,
-  `LANGSMITH_PROJECT=ensaia-hml`). Sem elas, nada muda.
+  `LANGSMITH_PROJECT=ensaia-ia`). Sem elas, nada muda.
 - Só o avaliador e o entrevistador; o áudio nunca vai.
 - Nome de cada trace com o id da Tentativa, para achar a sessão.
 
@@ -59,7 +59,18 @@
 
 ## 6. Tarefas
 
-1. `verbose_json` no Whisper e contagem no Polly e no LLM.
-2. `UsoConexao` e envio ao back.
-3. Variáveis do LangSmith no `.env.example` e nome dos traces.
-4. Revisão dos logs e teste.
+- [x] `verbose_json` no Whisper e contagem no Polly e no LLM (`app/pipeline/stt.py`, `app/agents/interviewer.py`, `app/main.py`).
+- [x] `UsoConexao` (`app/uso.py`) e envio ao back em segundo plano (`app/backend.py`, `app/main.py::_enviar_uso`).
+- [x] Variáveis do LangSmith no `.env.example`; traces `entrevistador` e `avaliador` com `metadata.tentativa_id`.
+- [x] Revisão dos logs e teste (`tests/test_mvp7_uso.py`).
+- [x] Logs do container para o CloudWatch (`/ensaia/hml/voz`) no deploy.
+- [x] Config do Nginx da voz versionada (`deploy/nginx/ensaia-ia.conf`); já tinha `proxy_read_timeout 3600s`.
+
+## 7. Notas da implementação
+
+- `stt.transcribe` devolve `Transcricao`, um `str` com `segundos`: quem só usa o texto não muda.
+- O envio do uso nunca espera: vira uma tarefa em segundo plano antes do `fim`/`encerrado` e no
+  fechamento da conexão, uma vez por conexão.
+- O LangSmith já estava ligado em HML (projeto `ensaia-ia`, 43 traces em 18/12); a Etapa 7 só acrescenta o id
+  da Tentativa e os nomes `entrevistador` e `avaliador`. Nenhuma chave nova foi criada.
+- O avaliador recebe `tentativaId` do back (campo novo e opcional no `/veredito`) só para o trace.

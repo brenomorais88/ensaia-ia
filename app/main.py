@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import logging
+import re
 import time
 from typing import Any
 from uuid import UUID
@@ -11,12 +12,21 @@ from langchain_openai import ChatOpenAI
 
 from app.agents.evaluator import HistoricoTentativa, PerguntaRespondida, build_llms, run_evaluator
 from app.agents.interviewer import MODEL as INTERVIEWER_MODEL, FalaEntrevistador, MotivoFim, Turno, build_contexto_vaga, run_interviewer
-from app.backend import ContextoIndisponivel, buscar_contexto
+from app.backend import ContextoIndisponivel, buscar_contexto, enviar_uso
 from app.auth import VEREDITO_SERVICE_TOKEN_HEADER, verify_veredito_service_token, verify_voice_token_claims
 from app.config import APP_VERSION, load_settings
 from app.pipeline import stt, tts
 from app.roteiro import TOTAL_PERGUNTAS, EstadoRoteiro
 from app.sessions import ConexoesAtivas, TokensUsados
+from app.uso import UsoConexao
+
+# Sem isto os `logger.info` do serviço não aparecem no `docker logs` (o uvicorn só configura
+# os loggers dele). Visto no teste de HML de 18/12: contexto, fim e tempo por nó não saíam.
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+logging.getLogger("ensaia").addHandler(_handler)
+logging.getLogger("ensaia").setLevel(logging.INFO)
+logging.getLogger("ensaia").propagate = False
 
 # Sem isto os `logger.info` do serviço não aparecem no `docker logs` (o uvicorn só configura
 # os loggers dele). Visto no teste de HML de 18/12: contexto, fim e tempo por nó não saíam.
@@ -28,6 +38,30 @@ logging.getLogger("ensaia").propagate = False
 
 logger = logging.getLogger("ensaia.voz")
 
+
+class _SemTokenNaUrl(logging.Filter):
+    """
+    O token de voz vai na query string do WebSocket, e o uvicorn loga a URL de cada conexão
+    ("WebSocket /interview?token=...") no `uvicorn.error` e no `uvicorn.access`. Aqui o valor
+    vira `***` antes de sair (Fase MVP-7 §4: nenhum token nos logs).
+    """
+
+    _TOKEN = re.compile(r"(token=)[^\s\"&]+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            mensagem = record.getMessage()
+        except Exception:
+            return True
+        if "token=" in mensagem:
+            record.msg = self._TOKEN.sub(r"\1***", mensagem)
+            record.args = ()
+        return True
+
+
+for _nome in ("uvicorn.error", "uvicorn.access"):
+    logging.getLogger(_nome).addFilter(_SemTokenNaUrl())
+
 app = FastAPI(title="Ensaia IA")
 settings = load_settings()
 # Fase MVP-2: o entrevistador responde em JSON ({"fala", "tipo"}).
@@ -37,6 +71,9 @@ openai_client = stt.build_client(settings.openai_api_key)
 polly_client = tts.build_client(settings.aws_access_key_id, settings.aws_secret_access_key, settings.aws_region)
 conexoes_ativas = ConexoesAtivas()
 tokens_usados = TokensUsados()
+# Envios de uso em andamento (Fase MVP-7): guardados para o coletor de lixo não cancelar a tarefa.
+_envios_uso: set[asyncio.Task] = set()
+ESPERA_NOVA_TENTATIVA_USO = 2.0
 
 
 @app.get("/health")
@@ -72,6 +109,7 @@ def veredito(request: Request, payload: dict[str, Any]) -> dict:
         kb_usuario_anterior=payload.get("kbUsuarioAnterior"),
         numero_tentativa=payload.get("numeroTentativa"),
         tentativas_anteriores=payload.get("tentativasAnteriores"),
+        tentativa_id=payload.get("tentativaId"),
     )
 
     tokens = {"input_tokens_fresh": 0, "input_tokens_cached": 0, "output_tokens": 0}
@@ -171,7 +209,7 @@ async def _enviar_erro(websocket: WebSocket, codigo: str) -> None:
     await websocket.send_json({"tipo": "erro", "codigo": codigo, "mensagem": MENSAGENS_ERRO[codigo]})
 
 
-async def _etapa(codigo: str, tentativa_id: UUID, funcao, *args, **kwargs):
+async def _etapa(codigo: str, tentativa_id: UUID, funcao, /, *args, **kwargs):
     """Roda uma chamada bloqueante (Whisper, LLM, Polly) fora do event loop; falha vira `FalhaTurno`."""
     try:
         return await asyncio.to_thread(funcao, *args, **kwargs)
@@ -184,12 +222,42 @@ async def _etapa(codigo: str, tentativa_id: UUID, funcao, *args, **kwargs):
 class Sessao:
     """Uma conexão de entrevista: histórico, roteiro e envio."""
 
-    def __init__(self, websocket: WebSocket, tentativa_id: UUID, contexto_vaga: str, turnos: list[Turno], estado: EstadoRoteiro):
+    def __init__(
+        self, websocket: WebSocket, tentativa_id: UUID, contexto_vaga: str, turnos: list[Turno], estado: EstadoRoteiro,
+        vaga_titulo: str | None = None,
+    ):
         self.websocket = websocket
+        self.vaga_titulo = vaga_titulo
         self.tentativa_id = tentativa_id
         self.contexto_vaga = contexto_vaga
         self.turnos = turnos
         self.estado = estado
+        self.uso = UsoConexao()
+
+    async def _falar(self, texto: str) -> bytes:
+        audio = await _etapa("VOZ_FALHOU", self.tentativa_id, tts.synthesize, polly_client, texto)
+        self.uso.tts_caracteres += len(texto)
+        return audio
+
+    async def _entrevistador(self, historico: list[Turno], **kwargs) -> FalaEntrevistador:
+        fala: FalaEntrevistador = await _etapa(
+            "ENTREVISTADOR_FALHOU", self.tentativa_id, run_interviewer, llm, self.contexto_vaga, historico,
+            tentativa_id=str(self.tentativa_id), **kwargs,
+        )
+        self.uso.somar_llm(fala.uso)
+        return fala
+
+    def reportar_uso(self) -> None:
+        """
+        Manda o uso desta conexão ao back, uma vez, em segundo plano: nunca atrasa nem quebra a
+        entrevista (Fase MVP-7 §2).
+        """
+        if self.uso.enviado or self.uso.vazio():
+            return
+        self.uso.enviado = True
+        tarefa = asyncio.get_running_loop().create_task(_enviar_uso(self.tentativa_id, self.uso.corpo()))
+        _envios_uso.add(tarefa)
+        tarefa.add_done_callback(_envios_uso.discard)
 
     async def _enviar_fala(self, texto_usuario: str | None, texto: str, tipo: str, audio: bytes) -> None:
         await self.websocket.send_json(
@@ -214,20 +282,16 @@ class Sessao:
         """Gera a próxima pergunta ou aprofundamento, a voz e envia. Só grava no histórico depois do envio."""
         historico = [*self.turnos, {"role": "user", "content": texto_usuario}] if texto_usuario is not None else list(self.turnos)
         refazendo = retomada and bool(self.turnos) and self.turnos[-1]["role"] == "assistant"
-        fala: FalaEntrevistador = await _etapa(
-            "ENTREVISTADOR_FALHOU", self.tentativa_id, run_interviewer, llm, self.contexto_vaga, historico,
-            retomada=retomada, estado_roteiro=self.estado.descricao(),
-        )
+        fala = await self._entrevistador(historico, retomada=retomada, estado_roteiro=self.estado.descricao())
         if fala.tipo == "despedida":
             # Despedida antes do fim do roteiro: pede de novo uma vez (§3 regra 3).
-            fala = await _etapa(
-                "ENTREVISTADOR_FALHOU", self.tentativa_id, run_interviewer, llm, self.contexto_vaga,
+            fala = await self._entrevistador(
                 [*historico, {"role": "user", "content": INSTRUCAO_NAO_E_O_FIM}], estado_roteiro=self.estado.descricao(),
             )
             if fala.tipo == "despedida":
                 logger.warning("Entrevistador insistiu em se despedir cedo (tentativa_id=%s)", self.tentativa_id)
                 raise FalhaTurno("ENTREVISTADOR_FALHOU")
-        audio = await _etapa("VOZ_FALHOU", self.tentativa_id, tts.synthesize, polly_client, fala.texto)
+        audio = await self._falar(fala.texto)
         tipo = self.estado.aplicar(fala, refazendo=refazendo)
         await self._enviar_fala(texto_usuario, fala.texto, tipo, audio)
         self._gravar(texto_usuario, fala.texto)
@@ -236,19 +300,18 @@ class Sessao:
         """Fala final, `fim` e fechamento `1000`. Falha do LLM ou da voz não impede o fim."""
         historico = [*self.turnos, {"role": "user", "content": texto_usuario}] if texto_usuario is not None else list(self.turnos)
         try:
-            fala = await _etapa(
-                "ENTREVISTADOR_FALHOU", self.tentativa_id, run_interviewer, llm, self.contexto_vaga, historico, despedida=motivo,
-            )
+            fala = await self._entrevistador(historico, despedida=motivo)
             texto = fala.texto
         except FalhaTurno:
             texto = DESPEDIDA_RESERVA
         try:
-            audio = await _etapa("VOZ_FALHOU", self.tentativa_id, tts.synthesize, polly_client, texto)
+            audio = await self._falar(texto)
             await self._enviar_fala(texto_usuario, texto, "despedida", audio)
             self._gravar(texto_usuario, texto)
         except FalhaTurno:
             pass
         logger.info("Entrevista encerrada pelo servidor (tentativa_id=%s, motivo=%s)", self.tentativa_id, motivo)
+        self.reportar_uso()
         await self.websocket.send_json({"tipo": "fim", "motivo": motivo})
         await self.websocket.close(code=1000)
 
@@ -291,6 +354,7 @@ async def interview(websocket: WebSocket) -> None:
         await websocket.close(code=CLOSE_MENSAGEM_INVALIDA)
         return
 
+    sessao: Sessao | None = None
     anterior = conexoes_ativas.registrar(tentativa_id, websocket)
     if anterior is not None:
         try:
@@ -321,7 +385,10 @@ async def interview(websocket: WebSocket) -> None:
             tentativa_id, bool(contexto.kb_objetivo), bool(contexto.perguntas_sugeridas), bool(contexto.kb_usuario),
         )
         turnos: list[Turno] = [{"role": t["role"], "content": t["texto"]} for t in turnos_brutos]
-        sessao = Sessao(websocket, tentativa_id, contexto_vaga, turnos, EstadoRoteiro.de_turnos(turnos_brutos, fim_sessao))
+        sessao = Sessao(
+            websocket, tentativa_id, contexto_vaga, turnos, EstadoRoteiro.de_turnos(turnos_brutos, fim_sessao),
+            vaga_titulo=contexto.vaga_titulo,
+        )
         await _conduzir(sessao)
     except WebSocketDisconnect:
         pass
@@ -331,6 +398,9 @@ async def interview(websocket: WebSocket) -> None:
             raise
     finally:
         conexoes_ativas.remover(tentativa_id, websocket)
+        # Queda, troca de conexão ou erro: o uso já gasto vai ao back mesmo assim.
+        if sessao is not None:
+            sessao.reportar_uso()
 
 
 async def _conduzir(sessao: Sessao) -> None:
@@ -360,6 +430,7 @@ async def _conduzir(sessao: Sessao) -> None:
         tipo = message.get("tipo") if isinstance(message, dict) else None
 
         if tipo == "end":
+            sessao.reportar_uso()
             await websocket.send_json({"tipo": "encerrado"})
             await websocket.close()
             return
@@ -382,11 +453,20 @@ async def _conduzir(sessao: Sessao) -> None:
 
         try:
             texto_usuario = await _etapa(
-                "TRANSCRICAO_FALHOU", sessao.tentativa_id, stt.transcribe, openai_client, audio_bytes, message.get("mimeType", "audio/webm")
+                "TRANSCRICAO_FALHOU", sessao.tentativa_id, stt.transcribe, openai_client, audio_bytes,
+                message.get("mimeType", "audio/webm"), modelo=settings.stt_model, vaga_titulo=sessao.vaga_titulo,
             )
         except FalhaTurno as falha:
             await _enviar_erro(websocket, falha.codigo)
             continue
+        sessao.uso.audio_segundos += float(getattr(texto_usuario, "segundos", 0.0) or 0.0)
+        if getattr(texto_usuario, "sem_fala", False):
+            # Áudio sem resposta (silêncio, eco do contexto): não entra na conversa e o roteiro
+            # não avança (specs/fase-mvp-stt-criterios.md §2.9). O minuto já foi cobrado.
+            logger.info("Áudio sem fala descartado (tentativa_id=%s)", sessao.tentativa_id)
+            await _enviar_erro(websocket, "TRANSCRICAO_FALHOU")
+            continue
+        texto_usuario = str(texto_usuario)
 
         antes = EstadoRoteiro(**vars(estado))
         estado.registrar_resposta()
@@ -400,3 +480,16 @@ async def _conduzir(sessao: Sessao) -> None:
             # A resposta não entrou no histórico: o roteiro volta a como estava.
             sessao.estado = estado = antes
             await _enviar_erro(websocket, falha.codigo)
+
+
+async def _enviar_uso(tentativa_id: UUID, corpo: dict) -> None:
+    """Uma nova tentativa depois de 2 s; se falhar de novo, só o log, com os números e sem conteúdo."""
+    for tentativa in range(2):
+        if await asyncio.to_thread(enviar_uso, settings.backend_internal_url, settings.veredito_service_token, tentativa_id, corpo):
+            return
+        if tentativa == 0:
+            await asyncio.sleep(ESPERA_NOVA_TENTATIVA_USO)
+    logger.warning(
+        "uso_voz_perdido (tentativa_id=%s, audio_segundos=%s, tts_caracteres=%s, llm_tokens_entrada=%s, llm_tokens_saida=%s)",
+        tentativa_id, corpo["audioSegundos"], corpo["ttsCaracteres"], corpo["llmTokensEntrada"], corpo["llmTokensSaida"],
+    )
