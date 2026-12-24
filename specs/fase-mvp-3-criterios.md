@@ -57,7 +57,7 @@ Log por nó (`no=analise_perguntas duracao_ms=...`) e do grafo inteiro, sem cont
 
 1. O grafo devolve `analisePerguntas` e `prioridades` no formato do contrato.
 2. Trecho que não está na transcrição vira `null`; trecho com acento ou maiúscula diferente é aceito.
-3. Prioridades diferentes de 3 → erro de validação do nó (o grafo falha como hoje falha um pilar).
+3. Prioridades diferentes de 3 → `prioridades` nulo (o relatório cai no formato antigo; o resto do veredito sai). Nota fora de 0 a 10 é ajustada para a escala; pergunta fora de 1 a 7 é descartada.
 4. `OPENAI_ANALISE_MODEL` muda só o modelo desse nó.
 5. Sem histórico, o prompt recebe a instrução de não falar de evolução.
 6. O nó novo roda em paralelo (não depende de `texto_feedback`).

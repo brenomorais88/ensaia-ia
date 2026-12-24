@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 import app.main as main_module
 from app.agents import interviewer
+from app.agents.interviewer import FalaEntrevistador
 from app.main import app
 
 client = TestClient(app)
@@ -45,18 +46,18 @@ def pipeline(monkeypatch):
     """Pipeline simulado que registra cada chamada ao entrevistador."""
     estado = SimpleNamespace(chamadas=[], falhar_stt=False, falhar_llm=False, falhar_tts=False, atraso_stt=0.0)
 
-    def transcribe(c, audio, mime):
+    def transcribe(c, audio, mime, **kw):
         if estado.atraso_stt:
             time.sleep(estado.atraso_stt)
         if estado.falhar_stt:
             raise RuntimeError("detalhe interno do Whisper")
         return "minha resposta secreta"
 
-    def run(llm, contexto, turnos, retomada=False):
+    def run(llm, contexto, turnos, retomada=False, **kwargs):
         estado.chamadas.append({"turnos": [dict(t) for t in turnos], "retomada": retomada})
         if estado.falhar_llm:
             raise RuntimeError("detalhe interno do LLM")
-        return f"pergunta {len(estado.chamadas)}"
+        return FalaEntrevistador(f"pergunta {len(estado.chamadas)}", "despedida" if kwargs.get("despedida") else "pergunta")
 
     def synthesize(c, texto):
         if estado.falhar_tts:

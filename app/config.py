@@ -16,6 +16,8 @@ _REQUIRED: list[str] = [
     "VOICE_TOKEN_SECRET",
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
+    # Fase MVP-2 §4: de onde vem o contexto da entrevista (em HML, http://ensaia-api:8080).
+    "BACKEND_INTERNAL_URL",
 ]
 
 
@@ -41,6 +43,9 @@ class Settings:
         self.aws_access_key_id = os.environ["AWS_ACCESS_KEY_ID"]
         self.aws_secret_access_key = os.environ["AWS_SECRET_ACCESS_KEY"]
         self.aws_region = os.environ.get("AWS_REGION", "us-east-1")
+        self.backend_internal_url = os.environ["BACKEND_INTERNAL_URL"].rstrip("/")
+        # Modelo de transcrição (specs/fase-mvp-stt-criterios.md §2.1). Voltar para o whisper-1 é só trocar a variável.
+        self.stt_model = os.environ.get("STT_MODEL", "").strip() or "gpt-transcribe"
 
 
 def load_settings() -> Settings:

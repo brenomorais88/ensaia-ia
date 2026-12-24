@@ -72,6 +72,9 @@ def test_veredito_com_header_certo_devolve_o_shape_esperado(monkeypatch):
         "inputTokensFresh": 100,
         "inputTokensCached": 10,
         "outputTokens": 50,
+        # Fase MVP-3: ausentes no resultado do grafo → null.
+        "analisePerguntas": None,
+        "prioridades": None,
     }
 
 
