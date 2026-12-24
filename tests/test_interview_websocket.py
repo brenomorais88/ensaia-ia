@@ -55,7 +55,7 @@ def test_websocket_com_token_invalido_fecha_com_4401():
 
 
 def test_websocket_fluxo_completo_com_pipeline_mockado(monkeypatch):
-    monkeypatch.setattr(main_module.stt, "transcribe", lambda c, audio, mime: "Trabalhei 3 anos com Django.")
+    monkeypatch.setattr(main_module.stt, "transcribe", lambda c, audio, mime, **kw: "Trabalhei 3 anos com Django.")
     monkeypatch.setattr(main_module.tts, "synthesize", fake_synthesize)
     monkeypatch.setattr(main_module, "run_interviewer", fake_run_interviewer)
 
@@ -84,7 +84,7 @@ def test_websocket_fluxo_completo_com_pipeline_mockado(monkeypatch):
 def test_websocket_erro_no_turno_nao_derruba_a_conexao(monkeypatch):
     chamadas = {"n": 0}
 
-    def transcribe_falha_na_primeira(client, audio, mime):
+    def transcribe_falha_na_primeira(client, audio, mime, **kw):
         chamadas["n"] += 1
         if chamadas["n"] == 1:
             raise RuntimeError("Whisper indisponível")
@@ -112,3 +112,41 @@ def test_websocket_erro_no_turno_nao_derruba_a_conexao(monkeypatch):
         ok = ws.receive_json()
         assert ok["tipo"] == "pergunta"
         assert ok["textoUsuario"] == "texto ok"
+
+
+def test_audio_sem_fala_nao_entra_na_conversa(monkeypatch):
+    """specs/fase-mvp-stt-criterios.md §2.9: silêncio vira o erro de áudio e o roteiro não avança."""
+    respostas = [main_module.stt.Transcricao("", 3.0, sem_fala=True), main_module.stt.Transcricao("Usei Ktor e Koin.", 4.0)]
+    recebidos = {}
+
+    def transcribe(client, audio, mime, **kw):
+        recebidos.update(kw)
+        return respostas.pop(0)
+
+    historicos = []
+
+    def entrevistador(llm, contexto_vaga, turnos, **kwargs):
+        historicos.append([t["content"] for t in turnos if t["role"] == "user"])
+        return fake_run_interviewer(llm, contexto_vaga, turnos, **kwargs)
+
+    monkeypatch.setattr(main_module.stt, "transcribe", transcribe)
+    monkeypatch.setattr(main_module.tts, "synthesize", fake_synthesize)
+    monkeypatch.setattr(main_module, "run_interviewer", entrevistador)
+
+    with client.websocket_connect(f"/interview?token={_valid_token()}") as ws:
+        ws.send_json({"tipo": "start", "vagaTitulo": "Engenheiro", "vagaDescricao": None, "estiloEntrevistador": None})
+        ws.receive_json()
+        audio_msg = {"tipo": "audio", "audioBase64": base64.b64encode(b"som").decode("ascii"), "mimeType": "audio/webm"}
+
+        ws.send_json(audio_msg)
+        erro = ws.receive_json()
+        assert erro["tipo"] == "erro" and erro["codigo"] == "TRANSCRICAO_FALHOU"
+
+        ws.send_json(audio_msg)
+        ok = ws.receive_json()
+        assert ok["textoUsuario"] == "Usei Ktor e Koin."
+
+    # Só a resposta de verdade chegou ao entrevistador.
+    assert historicos[-1] == ["Usei Ktor e Koin."]
+    assert recebidos["modelo"] == main_module.settings.stt_model
+    assert "vaga_titulo" in recebidos

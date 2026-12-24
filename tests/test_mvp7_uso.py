@@ -36,7 +36,7 @@ def pipeline(monkeypatch):
     def run(llm, contexto, turnos, retomada=False, estado_roteiro=None, despedida=None, **_):
         return FalaEntrevistador(FALA, "despedida" if despedida else "pergunta", uso=dict(USO_LLM))
 
-    def transcribe(c, audio, mime):
+    def transcribe(c, audio, mime, **kw):
         estado.transcricoes += 1
         return stt.Transcricao(RESPOSTA, 12.5)
 
@@ -142,7 +142,7 @@ def test_audio_longo_nao_soma_audio(pipeline, uso_enviado):
     assert pipeline.transcricoes == 0
 
 
-def test_transcricao_pede_verbose_json_e_devolve_os_segundos():
+def test_transcricao_no_whisper_pede_verbose_json_e_devolve_os_segundos():
     chamadas = []
 
     class _T:
@@ -150,7 +150,7 @@ def test_transcricao_pede_verbose_json_e_devolve_os_segundos():
             chamadas.append(kw)
             return SimpleNamespace(text="olá", duration=7.25)
 
-    resultado = stt.transcribe(SimpleNamespace(audio=SimpleNamespace(transcriptions=_T())), b"a", "audio/webm")
+    resultado = stt.transcribe(SimpleNamespace(audio=SimpleNamespace(transcriptions=_T())), b"a", "audio/webm", modelo="whisper-1")
     assert resultado == "olá" and resultado.segundos == 7.25
     assert chamadas[0]["response_format"] == "verbose_json"
 

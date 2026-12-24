@@ -46,7 +46,7 @@ def pipeline(monkeypatch):
     """Pipeline simulado que registra cada chamada ao entrevistador."""
     estado = SimpleNamespace(chamadas=[], falhar_stt=False, falhar_llm=False, falhar_tts=False, atraso_stt=0.0)
 
-    def transcribe(c, audio, mime):
+    def transcribe(c, audio, mime, **kw):
         if estado.atraso_stt:
             time.sleep(estado.atraso_stt)
         if estado.falhar_stt:

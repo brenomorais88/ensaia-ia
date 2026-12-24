@@ -3,7 +3,7 @@
 > Achados dos 4 testes em HML de 24/12/2026 (entrevistas respondidas pelo ChatGPT e pelo Claude).
 > Repos: voz (principal) e back (só o preço no `app_config`).
 >
-> **Status: aguardando a sua validação.** Implementação só depois do seu "execute".
+> **Status: aprovado em 24/12/2026 (PR #19). Implementado neste PR.**
 
 ## 0. Ponto de partida (conferido em 24/12/2026, `develop` 36b7425)
 
