@@ -340,3 +340,23 @@ def test_logs_do_servico_saem_em_info():
 
     assert logging.getLogger("ensaia.voz").getEffectiveLevel() == logging.INFO
     assert logging.getLogger("ensaia.avaliador").getEffectiveLevel() == logging.INFO
+
+
+def test_estado_do_roteiro_vem_depois_do_historico_para_o_cache():
+    """specs/fase-mvp-cache-criterios.md: o começo das mensagens só cresce de um turno para o outro."""
+    capturado = []
+
+    class Llm:
+        def invoke(self, mensagens):
+            capturado.append(mensagens)
+            return SimpleNamespace(content='{"fala": "Próxima?", "tipo": "pergunta"}')
+
+    t1 = [{"role": "assistant", "content": "p1"}, {"role": "user", "content": "r1"}]
+    t2 = t1 + [{"role": "assistant", "content": "p2"}, {"role": "user", "content": "r2"}]
+    interviewer.run_interviewer(Llm(), "ctx", t1, estado_roteiro="Roteiro: pergunta 2")
+    interviewer.run_interviewer(Llm(), "ctx", t2, estado_roteiro="Roteiro: pergunta 3")
+    primeira, segunda = capturado
+    # Tudo da primeira chamada, menos o estado do fim, é o começo exato da segunda.
+    assert primeira[-1]["content"] == "Roteiro: pergunta 2"
+    assert segunda[: len(primeira) - 1] == primeira[:-1]
+    assert segunda[-1]["content"] == "Roteiro: pergunta 3"
