@@ -214,8 +214,12 @@ async def _etapa(codigo: str, tentativa_id: UUID, funcao, /, *args, **kwargs):
 class Sessao:
     """Uma conexão de entrevista: histórico, roteiro e envio."""
 
-    def __init__(self, websocket: WebSocket, tentativa_id: UUID, contexto_vaga: str, turnos: list[Turno], estado: EstadoRoteiro):
+    def __init__(
+        self, websocket: WebSocket, tentativa_id: UUID, contexto_vaga: str, turnos: list[Turno], estado: EstadoRoteiro,
+        vaga_titulo: str | None = None,
+    ):
         self.websocket = websocket
+        self.vaga_titulo = vaga_titulo
         self.tentativa_id = tentativa_id
         self.contexto_vaga = contexto_vaga
         self.turnos = turnos
@@ -373,7 +377,10 @@ async def interview(websocket: WebSocket) -> None:
             tentativa_id, bool(contexto.kb_objetivo), bool(contexto.perguntas_sugeridas), bool(contexto.kb_usuario),
         )
         turnos: list[Turno] = [{"role": t["role"], "content": t["texto"]} for t in turnos_brutos]
-        sessao = Sessao(websocket, tentativa_id, contexto_vaga, turnos, EstadoRoteiro.de_turnos(turnos_brutos, fim_sessao))
+        sessao = Sessao(
+            websocket, tentativa_id, contexto_vaga, turnos, EstadoRoteiro.de_turnos(turnos_brutos, fim_sessao),
+            vaga_titulo=contexto.vaga_titulo,
+        )
         await _conduzir(sessao)
     except WebSocketDisconnect:
         pass
@@ -438,12 +445,19 @@ async def _conduzir(sessao: Sessao) -> None:
 
         try:
             texto_usuario = await _etapa(
-                "TRANSCRICAO_FALHOU", sessao.tentativa_id, stt.transcribe, openai_client, audio_bytes, message.get("mimeType", "audio/webm")
+                "TRANSCRICAO_FALHOU", sessao.tentativa_id, stt.transcribe, openai_client, audio_bytes,
+                message.get("mimeType", "audio/webm"), modelo=settings.stt_model, vaga_titulo=sessao.vaga_titulo,
             )
         except FalhaTurno as falha:
             await _enviar_erro(websocket, falha.codigo)
             continue
         sessao.uso.audio_segundos += float(getattr(texto_usuario, "segundos", 0.0) or 0.0)
+        if getattr(texto_usuario, "sem_fala", False):
+            # Áudio sem resposta (silêncio, eco do contexto): não entra na conversa e o roteiro
+            # não avança (specs/fase-mvp-stt-criterios.md §2.9). O minuto já foi cobrado.
+            logger.info("Áudio sem fala descartado (tentativa_id=%s)", sessao.tentativa_id)
+            await _enviar_erro(websocket, "TRANSCRICAO_FALHOU")
+            continue
         texto_usuario = str(texto_usuario)
 
         antes = EstadoRoteiro(**vars(estado))

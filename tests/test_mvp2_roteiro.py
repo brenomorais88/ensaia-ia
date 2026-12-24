@@ -56,7 +56,7 @@ def entrevista(monkeypatch):
         tipo = estado.roteiro.pop(0) if estado.roteiro else "pergunta"
         return FalaEntrevistador(f"fala {len(estado.chamadas)}", tipo)
 
-    def transcribe(c, audio, mime):
+    def transcribe(c, audio, mime, **kw):
         estado.transcricoes += 1
         return f"resposta {estado.transcricoes}"
 
