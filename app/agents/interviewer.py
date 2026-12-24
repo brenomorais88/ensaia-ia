@@ -154,13 +154,17 @@ def _generate_node(state: InterviewerState, llm: ChatOpenAI) -> InterviewerState
 
     messages.append({"role": "system", "content": f"Contexto da vaga:\n{state['contexto_vaga']}"})
 
-    if state.get("estado_roteiro"):
-        messages.append({"role": "system", "content": state["estado_roteiro"]})
-
+    # specs/fase-mvp-cache-criterios.md: o cache de prompt da OpenAI reaproveita o maior começo igual
+    # entre chamadas. O estado do roteiro muda a cada turno; antes da conversa, ele quebrava o começo
+    # logo depois do contexto. Agora vem depois do histórico, que só cresce.
     if not state["turnos"]:
+        if state.get("estado_roteiro"):
+            messages.append({"role": "system", "content": state["estado_roteiro"]})
         messages.append({"role": "user", "content": INSTRUCAO_CUMPRIMENTO})
     else:
         messages.extend({"role": t["role"], "content": t["content"]} for t in state["turnos"])
+        if state.get("estado_roteiro"):
+            messages.append({"role": "system", "content": state["estado_roteiro"]})
         if state.get("despedida"):
             messages.append({"role": "user", "content": load_despedida_prompt(state["despedida"])})
         elif state.get("retomada"):
