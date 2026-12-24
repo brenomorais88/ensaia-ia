@@ -140,11 +140,15 @@ MAX_TURNOS_ANTERIORES = 40
 MAX_CARACTERES_ANTERIORES = 40_000
 MAX_AUDIO_BYTES = 4 * 1024 * 1024  # cerca de 3 min de fala gravada pelo navegador
 DURACAO_PADRAO_SEGUNDOS = 25 * 60  # token sem `fimSessao` (back antigo)
+# Auditoria de segurança M3 (specs/fase-seguranca-prod-criterios.md §2): uma pessoa não fala mais
+# do que o tempo que passou. Folga para a primeira resposta e para regravações curtas.
+FOLGA_AUDIO_SEGUNDOS = 180
 
 CLOSE_TOKEN_INVALIDO = 4401
 CLOSE_MENSAGEM_INVALIDA = 4400
 CLOSE_OUTRA_CONEXAO = 4409
 CLOSE_CONTEXTO_FALHOU = 4503
+CLOSE_AUDIO_EXCESSIVO = 4429
 
 MENSAGENS_ERRO: dict[str, str] = {
     "TRANSCRICAO_FALHOU": "Não consegui entender o áudio. Pode gravar sua resposta de novo?",
@@ -154,7 +158,13 @@ MENSAGENS_ERRO: dict[str, str] = {
     "RETOMADA_INVALIDA": "Não consegui retomar esta entrevista.",
     "CONTEXTO_FALHOU": "Não consegui carregar os dados desta entrevista. Tente de novo.",
     "AUDIO_LONGO": "Sua resposta passou de 3 minutos. Grave de novo, um pouco mais curta.",
+    "AUDIO_EXCESSIVO": "Recebi mais áudio do que o tempo da conversa permite. Recarregue a página para continuar.",
 }
+
+
+def audio_excede_tempo(audio_segundos: float, decorrido_segundos: float) -> bool:
+    """Áudio transcrito na conexão passou do tempo decorrido mais a folga (M3, consumo sem limite)."""
+    return audio_segundos > decorrido_segundos + FOLGA_AUDIO_SEGUNDOS
 
 DESPEDIDA_RESERVA = "Obrigado pela conversa. Vamos encerrar por aqui; seu retorno já vai ficar pronto."
 INSTRUCAO_NAO_E_O_FIM = "Ainda não é o fim da entrevista. Não se despeça: faça a próxima pergunta do roteiro."
@@ -397,6 +407,7 @@ async def interview(websocket: WebSocket) -> None:
 
 async def _conduzir(sessao: Sessao) -> None:
     websocket, estado = sessao.websocket, sessao.estado
+    inicio_conexao = time.monotonic()
 
     motivo = estado.motivo_fim(int(time.time())) if sessao.turnos else None
     if motivo is not None:
@@ -442,6 +453,12 @@ async def _conduzir(sessao: Sessao) -> None:
         if len(audio_bytes) > MAX_AUDIO_BYTES:
             await _enviar_erro(websocket, "AUDIO_LONGO")
             continue
+        if audio_excede_tempo(sessao.uso.audio_segundos, time.monotonic() - inicio_conexao):
+            logger.warning("Áudio acima do tempo da conexão, encerrando (tentativa_id=%s)", sessao.tentativa_id)
+            sessao.reportar_uso()
+            await _enviar_erro(websocket, "AUDIO_EXCESSIVO")
+            await websocket.close(code=CLOSE_AUDIO_EXCESSIVO)
+            return
 
         try:
             texto_usuario = await _etapa(
