@@ -1,0 +1,66 @@
+name: Main → Deploy PROD
+
+# Push em main (merge manual do PR develop → main, feito pelo Breno) roda os testes, builda a
+# imagem a partir do próprio main (tag prod-<sha>) e faz deploy por SSM na EC2 de PROD.
+# Sem SSH e sem chave fixa da AWS: o GitHub entra por OIDC (auditoria de segurança A1).
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-prod-ia
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    uses: ./.github/workflows/build-test.yml
+
+  deploy-prod:
+    needs: build-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/ensaia-ia:prod-${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Login no GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build e push da imagem de PROD
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}
+
+      - name: Credenciais AWS por OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::725698227590:role/ensaia-github-deploy
+          aws-region: sa-east-1
+
+      - name: Deploy por SSM na EC2 de PROD
+        run: |
+          aws ssm put-parameter --name /ensaia/ci/ghcr-token --type SecureString --overwrite --value "${{ secrets.GITHUB_TOKEN }}" > /dev/null
+          bash .github/scripts/deploy-ssm.sh prod ia "$IMAGE"
+
+      - name: Resumo
+        if: always()
+        run: |
+          echo "## Deploy PROD (ensaia-ia): ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Imagem: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

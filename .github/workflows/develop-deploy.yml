@@ -3,7 +3,7 @@ name: Develop → Deploy HML → PR to main
 # Fluxo: push em develop (merge de PR aprovado) roda os testes; se passar, determina a
 # versão semântica (X.Y.Z) e builda/publica a imagem só se essa versão ainda não
 # existir no GitHub Container Registry (ghcr.io — privado e gratuito, sem o limite de
-# 1 repo privado do Docker Hub free); faz deploy via SSH na MESMA EC2 de HML do backend
+# 1 repo privado do Docker Hub free); faz deploy por SSM (sem SSH) na MESMA EC2 de HML do backend
 # (container novo, rede Docker `ensaia-hml-net` compartilhada, sem acoplar dados/processo
 # com os outros containers — limites de memória/CPU explícitos); depois abre (ou
 # reaproveita) um PR de develop pra main.
@@ -90,6 +90,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       packages: write
+      contents: read
+      id-token: write
     env:
       IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/ensaia-ia
       VERSION: ${{ needs.determine-version.outputs.version }}
@@ -116,61 +118,17 @@ jobs:
         if: needs.determine-version.outputs.image_exists == 'true'
         run: echo "Imagem ${{ env.IMAGE_NAME }}:${{ env.VERSION }} já existe no GHCR — reaproveitando, sem rebuild."
 
-      - name: Deploy via SSH na EC2 de HML (com health-check e logs em caso de erro)
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Credenciais AWS por OIDC (sem chave fixa)
+        uses: aws-actions/configure-aws-credentials@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          command_timeout: 5m
-          script: |
-            set -euo pipefail
-            IMAGE="${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
+          role-to-assume: arn:aws:iam::725698227590:role/ensaia-github-deploy
+          aws-region: sa-east-1
 
-            echo "== Login no GHCR (repositório privado) =="
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-
-            echo "== Pull da imagem =="
-            docker pull "$IMAGE"
-
-            echo "== Parando container anterior (se existir) =="
-            docker stop ensaia-ia 2>/dev/null && echo "Container anterior parado." || echo "Nenhum container anterior rodando."
-            docker rm ensaia-ia 2>/dev/null || true
-
-            echo "== Subindo novo container (limites de memória/CPU explícitos — mesma EC2 do backend) =="
-            docker run -d \
-              --name ensaia-ia \
-              --restart=always \
-              --network ensaia-hml-net \
-              --env-file /home/ubuntu/ensaia/.env-ia.hml \
-              --memory=256m \
-              --cpus=0.5 \
-              -p 8081:8081 \
-              "$IMAGE"
-
-            echo "== Aguardando health check (até 60s) =="
-            OK=0
-            for i in $(seq 1 30); do
-              if curl -fs http://localhost:8081/health > /tmp/health-check.json 2>/dev/null; then
-                echo "Health check OK na tentativa $i:"
-                cat /tmp/health-check.json
-                OK=1
-                break
-              fi
-              sleep 2
-            done
-
-            if [ "$OK" -ne 1 ]; then
-              echo "❌ ERRO: health check não respondeu 200 depois de 60s."
-              echo "---- docker ps ----"
-              docker ps -a --filter name=ensaia-ia
-              echo "---- docker logs ensaia-ia (últimas 100 linhas) ----"
-              docker logs ensaia-ia --tail 100 || echo "(não foi possível ler logs — container pode nem ter iniciado)"
-              exit 1
-            fi
-
-            echo "== docker ps (confirmação final) =="
-            docker ps --filter name=ensaia-ia
+      - name: Deploy por SSM na EC2 de HML (sem SSH; health check e logs em caso de erro)
+        run: |
+          # Token efêmero do GitHub para o servidor baixar a imagem privada; expira com o job.
+          aws ssm put-parameter --name /ensaia/ci/ghcr-token --type SecureString --overwrite --value "${{ secrets.GITHUB_TOKEN }}" > /dev/null
+          bash .github/scripts/deploy-ssm.sh hml ia "${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
 
       - name: Resumo do deploy
         if: always()
