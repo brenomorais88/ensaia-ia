@@ -14,8 +14,6 @@ _REQUIRED: list[str] = [
     "OPENAI_API_KEY",
     "VEREDITO_SERVICE_TOKEN",
     "VOICE_TOKEN_SECRET",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
     # Fase MVP-2 §4: de onde vem o contexto da entrevista (em HML, http://ensaia-api:8080).
     "BACKEND_INTERNAL_URL",
 ]
@@ -40,8 +38,9 @@ class Settings:
         self.openai_api_key = os.environ["OPENAI_API_KEY"]
         self.veredito_service_token = os.environ["VEREDITO_SERVICE_TOKEN"]
         self.voice_token_secret = os.environ["VOICE_TOKEN_SECRET"]
-        self.aws_access_key_id = os.environ["AWS_ACCESS_KEY_ID"]
-        self.aws_secret_access_key = os.environ["AWS_SECRET_ACCESS_KEY"]
+        # Auditoria M6: em PROD o Polly usa o papel da EC2; as chaves fixas ficam opcionais.
+        self.aws_access_key_id = os.environ.get("AWS_ACCESS_KEY_ID") or None
+        self.aws_secret_access_key = os.environ.get("AWS_SECRET_ACCESS_KEY") or None
         self.aws_region = os.environ.get("AWS_REGION", "us-east-1")
         self.backend_internal_url = os.environ["BACKEND_INTERNAL_URL"].rstrip("/")
         # Modelo de transcrição (specs/fase-mvp-stt-criterios.md §2.1). Voltar para o whisper-1 é só trocar a variável.
