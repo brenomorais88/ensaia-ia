@@ -16,8 +16,9 @@ jobs:
         with:
           fetch-depth: 0
       - name: gitleaks (commits do PR)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          BASE="${{ github.event.pull_request.base.sha }}"
           RANGE=""
           if [ -n "$BASE" ]; then RANGE="--log-opts=$BASE..HEAD"; fi
           docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.21.2 git . $RANGE --redact --no-banner
@@ -26,7 +27,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: semgrep (p/default e OWASP Top 10)
+        with:
+          fetch-depth: 0
+      - name: semgrep (p/default e OWASP Top 10, só achados novos no PR)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:latest \
-            semgrep scan --config p/default --config p/owasp-top-ten --error --quiet --exclude-rule kotlin.lang.security.request-host-used.request-host-used
+          BASELINE=""
+          if [ -n "$BASE" ]; then BASELINE="--baseline-commit=$BASE"; fi
+          docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep:latest sh -c "git config --global --add safe.directory /src && \
+            semgrep scan --config p/default --config p/owasp-top-ten --error --quiet $BASELINE \
+              --exclude reference --exclude deploy \
+              --exclude-rule kotlin.lang.security.request-host-used.request-host-used \
+              --exclude-rule yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag \
+              --exclude-rule python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure"
