@@ -12,7 +12,7 @@ from langchain_openai import ChatOpenAI
 
 from app.agents.evaluator import HistoricoTentativa, PerguntaRespondida, build_llms, run_evaluator
 from app.agents.interviewer import MODEL as INTERVIEWER_MODEL, FalaEntrevistador, MotivoFim, Turno, build_contexto_vaga, run_interviewer
-from app.backend import ContextoIndisponivel, buscar_contexto, enviar_uso
+from app.backend import ContextoIndisponivel, buscar_contexto, enviar_transcricao, enviar_uso
 from app.auth import VEREDITO_SERVICE_TOKEN_HEADER, verify_veredito_service_token, verify_voice_token_claims
 from app.config import APP_VERSION, load_settings
 from app.pipeline import stt, tts
@@ -227,6 +227,7 @@ class Sessao:
     def __init__(
         self, websocket: WebSocket, tentativa_id: UUID, contexto_vaga: str, turnos: list[Turno], estado: EstadoRoteiro,
         vaga_titulo: str | None = None,
+        transcricao: list[dict[str, Any]] | None = None,
     ):
         self.websocket = websocket
         self.vaga_titulo = vaga_titulo
@@ -235,6 +236,8 @@ class Sessao:
         self.turnos = turnos
         self.estado = estado
         self.uso = UsoConexao()
+        # M2: a conversa no formato de `turnosAnteriores`, mandada ao back a cada fala.
+        self.transcricao: list[dict[str, Any]] = list(transcricao or [])
 
     async def _falar(self, texto: str) -> bytes:
         audio = await _etapa("VOZ_FALHOU", self.tentativa_id, tts.synthesize, polly_client, texto)
@@ -275,10 +278,21 @@ class Sessao:
             },
         )
 
-    def _gravar(self, texto_usuario: str | None, texto: str) -> None:
+    def _gravar(self, texto_usuario: str | None, texto: str, tipo: str) -> None:
         if texto_usuario is not None:
             self.turnos.append({"role": "user", "content": texto_usuario})
+            self.transcricao.append({"role": "user", "texto": texto_usuario})
         self.turnos.append({"role": "assistant", "content": texto})
+        self.transcricao.append(
+            {"role": "assistant", "texto": texto, "numeroPergunta": max(self.estado.numero_pergunta, 1), "tipoFala": tipo},
+        )
+        self._guardar_transcricao()
+
+    def _guardar_transcricao(self) -> None:
+        """M2: manda a conversa inteira ao back em segundo plano; nunca atrasa nem quebra a entrevista."""
+        tarefa = asyncio.get_running_loop().create_task(_enviar_transcricao(self.tentativa_id, list(self.transcricao)))
+        _envios_uso.add(tarefa)
+        tarefa.add_done_callback(_envios_uso.discard)
 
     async def proxima(self, texto_usuario: str | None, retomada: bool = False) -> None:
         """Gera a próxima pergunta ou aprofundamento, a voz e envia. Só grava no histórico depois do envio."""
@@ -296,7 +310,7 @@ class Sessao:
         audio = await self._falar(fala.texto)
         tipo = self.estado.aplicar(fala, refazendo=refazendo)
         await self._enviar_fala(texto_usuario, fala.texto, tipo, audio)
-        self._gravar(texto_usuario, fala.texto)
+        self._gravar(texto_usuario, fala.texto, tipo)
 
     async def despedir(self, motivo: MotivoFim, texto_usuario: str | None) -> None:
         """Fala final, `fim` e fechamento `1000`. Falha do LLM ou da voz não impede o fim."""
@@ -309,7 +323,7 @@ class Sessao:
         try:
             audio = await self._falar(texto)
             await self._enviar_fala(texto_usuario, texto, "despedida", audio)
-            self._gravar(texto_usuario, texto)
+            self._gravar(texto_usuario, texto, "despedida")
         except FalhaTurno:
             pass
         logger.info("Entrevista encerrada pelo servidor (tentativa_id=%s, motivo=%s)", self.tentativa_id, motivo)
@@ -386,10 +400,23 @@ async def interview(websocket: WebSocket) -> None:
             "Contexto carregado (tentativa_id=%s, kb_objetivo=%s, perguntas_sugeridas=%s, kb_usuario=%s)",
             tentativa_id, bool(contexto.kb_objetivo), bool(contexto.perguntas_sugeridas), bool(contexto.kb_usuario),
         )
+        # M2: com o back novo, a conversa guardada no servidor manda; a do navegador é ignorada.
+        if contexto.turnos is not None:
+            do_servidor = validar_turnos_anteriores(contexto.turnos)
+            if do_servidor is None:
+                logger.warning("Conversa guardada no back fora do formato; recomeçando (tentativa_id=%s)", tentativa_id)
+                do_servidor = []
+            if turnos_brutos and len(turnos_brutos) != len(do_servidor):
+                logger.warning(
+                    "Turnos do navegador ignorados na retomada (tentativa_id=%s, navegador=%s, servidor=%s)",
+                    tentativa_id, len(turnos_brutos), len(do_servidor),
+                )
+            turnos_brutos = do_servidor
         turnos: list[Turno] = [{"role": t["role"], "content": t["texto"]} for t in turnos_brutos]
         sessao = Sessao(
             websocket, tentativa_id, contexto_vaga, turnos, EstadoRoteiro.de_turnos(turnos_brutos, fim_sessao),
             vaga_titulo=contexto.vaga_titulo,
+            transcricao=turnos_brutos,
         )
         await _conduzir(sessao)
     except WebSocketDisconnect:
@@ -489,6 +516,16 @@ async def _conduzir(sessao: Sessao) -> None:
             # A resposta não entrou no histórico: o roteiro volta a como estava.
             sessao.estado = estado = antes
             await _enviar_erro(websocket, falha.codigo)
+
+
+async def _enviar_transcricao(tentativa_id: UUID, turnos: list[dict[str, Any]]) -> None:
+    """M2: uma nova tentativa depois de 2 s; se falhar de novo, só o log, sem o conteúdo."""
+    for tentativa in range(2):
+        if await asyncio.to_thread(enviar_transcricao, settings.backend_internal_url, settings.veredito_service_token, tentativa_id, turnos):
+            return
+        if tentativa == 0:
+            await asyncio.sleep(ESPERA_NOVA_TENTATIVA_USO)
+    logger.warning("transcricao_nao_guardada (tentativa_id=%s, turnos=%s)", tentativa_id, len(turnos))
 
 
 async def _enviar_uso(tentativa_id: UUID, corpo: dict) -> None:
