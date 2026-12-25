@@ -108,7 +108,7 @@ jobs:
 
       - name: Build e push da imagem (só se essa versão ainda não existir)
         if: needs.determine-version.outputs.image_exists != 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: true
