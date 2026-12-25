@@ -4,6 +4,7 @@ import binascii
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID
 
@@ -64,8 +65,10 @@ polly_client = tts.build_client(settings.aws_access_key_id, settings.aws_secret_
 conexoes_ativas = ConexoesAtivas()
 tokens_usados = TokensUsados()
 # Envios de uso em andamento (Fase MVP-7): guardados para o coletor de lixo não cancelar a tarefa.
-_envios_uso: set[asyncio.Task] = set()
 ESPERA_NOVA_TENTATIVA_USO = 2.0
+# Envios ao back numa thread própria: não dependem do event loop da conexão, que pode acabar
+# logo depois do fechamento (era isso que deixava o teste do uso instável).
+_executor_envios = ThreadPoolExecutor(max_workers=4, thread_name_prefix="envio-back")
 
 
 @app.get("/health")
@@ -260,9 +263,7 @@ class Sessao:
         if self.uso.enviado or self.uso.vazio():
             return
         self.uso.enviado = True
-        tarefa = asyncio.get_running_loop().create_task(_enviar_uso(self.tentativa_id, self.uso.corpo()))
-        _envios_uso.add(tarefa)
-        tarefa.add_done_callback(_envios_uso.discard)
+        _executor_envios.submit(_enviar_uso_sync, self.tentativa_id, self.uso.corpo())
 
     async def _enviar_fala(self, texto_usuario: str | None, texto: str, tipo: str, audio: bytes) -> None:
         await self.websocket.send_json(
@@ -290,9 +291,7 @@ class Sessao:
 
     def _guardar_transcricao(self) -> None:
         """M2: manda a conversa inteira ao back em segundo plano; nunca atrasa nem quebra a entrevista."""
-        tarefa = asyncio.get_running_loop().create_task(_enviar_transcricao(self.tentativa_id, list(self.transcricao)))
-        _envios_uso.add(tarefa)
-        tarefa.add_done_callback(_envios_uso.discard)
+        _executor_envios.submit(_enviar_transcricao_sync, self.tentativa_id, list(self.transcricao))
 
     async def proxima(self, texto_usuario: str | None, retomada: bool = False) -> None:
         """Gera a próxima pergunta ou aprofundamento, a voz e envia. Só grava no histórico depois do envio."""
@@ -519,22 +518,30 @@ async def _conduzir(sessao: Sessao) -> None:
 
 
 async def _enviar_transcricao(tentativa_id: UUID, turnos: list[dict[str, Any]]) -> None:
+    await asyncio.to_thread(_enviar_transcricao_sync, tentativa_id, turnos)
+
+
+def _enviar_transcricao_sync(tentativa_id: UUID, turnos: list[dict[str, Any]]) -> None:
     """M2: uma nova tentativa depois de 2 s; se falhar de novo, só o log, sem o conteúdo."""
     for tentativa in range(2):
-        if await asyncio.to_thread(enviar_transcricao, settings.backend_internal_url, settings.veredito_service_token, tentativa_id, turnos):
+        if enviar_transcricao(settings.backend_internal_url, settings.veredito_service_token, tentativa_id, turnos):
             return
         if tentativa == 0:
-            await asyncio.sleep(ESPERA_NOVA_TENTATIVA_USO)
+            time.sleep(ESPERA_NOVA_TENTATIVA_USO)
     logger.warning("transcricao_nao_guardada (tentativa_id=%s, turnos=%s)", tentativa_id, len(turnos))
 
 
 async def _enviar_uso(tentativa_id: UUID, corpo: dict) -> None:
+    await asyncio.to_thread(_enviar_uso_sync, tentativa_id, corpo)
+
+
+def _enviar_uso_sync(tentativa_id: UUID, corpo: dict) -> None:
     """Uma nova tentativa depois de 2 s; se falhar de novo, só o log, com os números e sem conteúdo."""
     for tentativa in range(2):
-        if await asyncio.to_thread(enviar_uso, settings.backend_internal_url, settings.veredito_service_token, tentativa_id, corpo):
+        if enviar_uso(settings.backend_internal_url, settings.veredito_service_token, tentativa_id, corpo):
             return
         if tentativa == 0:
-            await asyncio.sleep(ESPERA_NOVA_TENTATIVA_USO)
+            time.sleep(ESPERA_NOVA_TENTATIVA_USO)
     logger.warning(
         "uso_voz_perdido (tentativa_id=%s, audio_segundos=%s, tts_caracteres=%s, llm_tokens_entrada=%s, llm_tokens_saida=%s)",
         tentativa_id, corpo["audioSegundos"], corpo["ttsCaracteres"], corpo["llmTokensEntrada"], corpo["llmTokensSaida"],
