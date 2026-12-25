@@ -11,7 +11,10 @@ OUTPUT_FORMAT = "mp3"
 MIME_TYPE = "audio/mpeg"
 
 
-def build_client(access_key_id: str, secret_access_key: str, region: str):
+def build_client(access_key_id: str | None, secret_access_key: str | None, region: str):
+    """Sem chaves, o boto3 usa a cadeia padrão (papel da EC2 pelo IMDSv2)."""
+    if not access_key_id or not secret_access_key:
+        return boto3.client("polly", region_name=region)
     return boto3.client(
         "polly",
         aws_access_key_id=access_key_id,
