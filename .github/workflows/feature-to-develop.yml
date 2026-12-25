@@ -21,10 +21,19 @@ jobs:
       - name: Abrir PR pra develop (ou confirmar que já existe)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Nome da branch por variável de ambiente, nunca interpolado no script (injeção de shell).
+          BRANCH: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          BRANCH="${{ github.ref_name }}"
-          REPO="${{ github.repository }}"
+
+          # Branch sem nada novo em relação à develop (ex.: branch de promoção para a main): nada a abrir.
+          AHEAD=$(gh api "repos/$REPO/compare/develop...$BRANCH" -q '.ahead_by' || echo 1)
+          if [ "$AHEAD" = "0" ]; then
+            echo "Nenhum commit novo em $BRANCH em relação à develop; nada a abrir."
+            echo "## Nada a abrir: $BRANCH não tem commits novos em relação à develop" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           EXISTING_URL=$(gh pr list --repo "$REPO" --head "$BRANCH" --base develop --json url -q '.[0].url' || true)
 

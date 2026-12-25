@@ -46,3 +46,18 @@ def uso_enviado(monkeypatch):
     monkeypatch.setattr(main_module, "enviar_uso", enviar)
     monkeypatch.setattr(main_module, "ESPERA_NOVA_TENTATIVA_USO", 0.01)
     return envios
+
+
+@pytest.fixture(autouse=True)
+def transcricao_enviada(monkeypatch):
+    """M2: a conversa vai ao backend a cada fala; nos testes, um backend falso que registra os envios."""
+    import app.main as main_module
+
+    envios: list = []
+
+    def enviar(base_url, token, tentativa_id, turnos):
+        envios.append((tentativa_id, turnos))
+        return True
+
+    monkeypatch.setattr(main_module, "enviar_transcricao", enviar)
+    return envios
