@@ -49,7 +49,7 @@ jobs:
           tags: ${{ env.IMAGE }}
 
       - name: Credenciais AWS por OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::725698227590:role/ensaia-github-deploy
           aws-region: sa-east-1

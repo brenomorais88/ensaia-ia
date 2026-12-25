@@ -119,7 +119,7 @@ jobs:
         run: echo "Imagem ${{ env.IMAGE_NAME }}:${{ env.VERSION }} já existe no GHCR — reaproveitando, sem rebuild."
 
       - name: Credenciais AWS por OIDC (sem chave fixa)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::725698227590:role/ensaia-github-deploy
           aws-region: sa-east-1
