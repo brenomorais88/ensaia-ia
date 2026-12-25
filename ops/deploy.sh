@@ -6,7 +6,7 @@ set -euo pipefail
 SERVICO=$1; IMAGEM=$2
 . /opt/ensaia/deploy.conf
 AWS=/snap/bin/aws; [ -x "$AWS" ] || AWS=$(command -v aws)
-login() { "$AWS" ssm get-parameter --region sa-east-1 --name "$3" --with-decryption --query Parameter.Value --output text | docker login "$1" -u "$2" --password-stdin >/dev/null; }
+login() { "$AWS" ssm get-parameter --region sa-east-1 --name "$3" --with-decryption --query Parameter.Value --output text | docker login "$1" -u "$2" --password-stdin >/dev/null 2>&1 || echo "aviso: login em $1 falhou (token expirado?); uso a imagem local se existir"; }
 case "$SERVICO" in
   api) NOME=ensaia-api; PORTA=8080; ENVF=$ENV_API; GRUPO=$LOG_PREFIX/api; LIM="--memory=$MEM_API"; REG=docker.io
        login docker.io brenomorais88 /ensaia/ci/dockerhub-token ;;
@@ -15,7 +15,7 @@ case "$SERVICO" in
   *) echo "serviço desconhecido: $SERVICO"; exit 2 ;;
 esac
 if [ -x /opt/ensaia/render-env.sh ]; then /opt/ensaia/render-env.sh; fi
-docker pull "$IMAGEM"
+docker pull "$IMAGEM" || docker image inspect "$IMAGEM" >/dev/null
 docker logout "$REG" >/dev/null 2>&1 || true
 docker rm -f "$NOME" >/dev/null 2>&1 || true
 # Auditoria M7: porta só em 127.0.0.1; de fora, só pelo Nginx.
