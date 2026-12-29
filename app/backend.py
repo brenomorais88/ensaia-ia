@@ -5,6 +5,7 @@ não passa pelo navegador, e a vaga não pode ser trocada por quem abre o consol
 """
 
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -23,6 +24,9 @@ class ContextoEntrevista:
     kb_objetivo: str | None
     perguntas_sugeridas: str | None
     kb_usuario: str | None
+    # M2 (fase-seguranca-prod-criterios §M2): conversa guardada no back. `None` = back antigo,
+    # sem o campo; lista (mesmo vazia) = o back manda e os turnos do navegador são ignorados.
+    turnos: list[Any] | None = None
 
 
 class ContextoIndisponivel(Exception):
@@ -56,6 +60,7 @@ def buscar_contexto(base_url: str, token_servico: str, tentativa_id: UUID) -> Co
         kb_objetivo=dados.get("kbObjetivo"),
         perguntas_sugeridas=dados.get("perguntasSugeridas"),
         kb_usuario=dados.get("kbUsuario"),
+        turnos=dados.get("turnos") if isinstance(dados.get("turnos"), list) else None,
     )
 
 
@@ -69,6 +74,24 @@ def enviar_uso(base_url: str, token_servico: str, tentativa_id: UUID, uso: dict)
             f"{base_url}/internal/tentativas/{tentativa_id}/uso-voz",
             headers={VEREDITO_SERVICE_TOKEN_HEADER: token_servico},
             json=uso,
+            timeout=TIMEOUT_SEGUNDOS,
+        )
+    except httpx.HTTPError:
+        return False
+    return resposta.status_code == 200
+
+
+def enviar_transcricao(base_url: str, token_servico: str, tentativa_id: UUID, turnos: list[dict[str, Any]]) -> bool:
+    """
+    M2: guarda no back a conversa como o servidor a viu, para o relatório não depender do
+    navegador. Bloqueante: chamar fora do event loop. `True` se o back aceitou, `False` em
+    qualquer falha, sem lançar.
+    """
+    try:
+        resposta = httpx.post(
+            f"{base_url}/internal/tentativas/{tentativa_id}/transcricao",
+            headers={VEREDITO_SERVICE_TOKEN_HEADER: token_servico},
+            json={"turnos": turnos},
             timeout=TIMEOUT_SEGUNDOS,
         )
     except httpx.HTTPError:
